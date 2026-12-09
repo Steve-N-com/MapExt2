@@ -85,16 +85,20 @@ namespace MapExtPDX
     //[FileLocation(nameof(MapExtPDX))]
     [FileLocation("ModsSettings/" + Mod.ModName + "/" + Mod.ModName)]
     [SettingsUITabOrder(kMapSizeModeTab, kMiscTab, kRentControlTab, kPerformanceToolTab, kUITab, kDebugTab)]
-    [SettingsUIGroupOrder(kMainModeGroup, kSaveConvertGroup, kResetGroup, kInfoGroup, kEcoGroup, kNoteGroup,
+    // 首页：kCompanionGroup 置顶；kApplyModeGroup 显式列出，保证"兼容性与运行状态"排在"应用设置"之后
+    [SettingsUIGroupOrder(kCompanionGroup, kMainModeGroup, kSaveConvertGroup, kResetGroup, kInfoGroup, kEcoGroup, kNoteGroup,
+        kApplyModeGroup, kStatusGroup,
         kEcoSystemEnableGroup, kPathfindingGroup, kEcoBehaviorGroup,
         kTerrainWaterOptGroup, kTerrainPerfGroup,
         kLandValueFactorGroup, kRentFormulaGroup,
-        kNoDogsGroup, kNoTrafficGroup, kEditorToolGroup, kInGameUIGroup, kPopDiagGroup, kDebugGroup)]
-    [SettingsUIShowGroupName(kMainModeGroup, kSaveConvertGroup, kResetGroup, kEcoGroup,
+        kNoDogsGroup, kNoTrafficGroup, kEditorToolGroup, kInGameUIGroup, kDashboardSectionsGroup, kPopDiagGroup, kDebugGroup)]
+    // kMainModeGroup 不显示组名：页签名“地图尺寸”与首项“地图尺寸模式”已说明内容，再显示组名会重复
+    // kSaveConvertGroup 不显示组名：首项“地图扩展转换（实验性）”已说明，“禁用背景世界地图”也不算存档转换；省一行，首页不必滚动
+    [SettingsUIShowGroupName(kResetGroup, kEcoGroup, kStatusGroup,
         kEcoSystemEnableGroup, kPathfindingGroup, kEcoBehaviorGroup,
         kTerrainWaterOptGroup, kTerrainPerfGroup,
         kLandValueFactorGroup, kRentFormulaGroup,
-        kNoDogsGroup, kNoTrafficGroup, kEditorToolGroup, kInGameUIGroup, kPopDiagGroup, kDebugGroup)]
+        kNoDogsGroup, kNoTrafficGroup, kEditorToolGroup, kInGameUIGroup, kDashboardSectionsGroup, kPopDiagGroup, kDebugGroup)]
     public class ModSettings : ModSetting
     {
         private const string Tag = nameof(ModSettings);
@@ -109,6 +113,7 @@ namespace MapExtPDX
 
         // === Group 常量 ===
         // -- 首页 Tab --
+        public const string kCompanionGroup = "Companion";
         public const string kMainModeGroup = "MainMode";
         public const string kApplyModeGroup = "ApplyMode";
         public const string kInfoGroup = "GameInfo";
@@ -116,6 +121,7 @@ namespace MapExtPDX
         public const string kNoteGroup = "Warning";
         public const string kSaveConvertGroup = "SaveConvert";
         public const string kResetGroup = "Reset";
+        public const string kStatusGroup = "Status";
 
         // -- EconomyEX Tab --
         public const string kEcoSystemEnableGroup = "EcoSystemEnable";
@@ -135,6 +141,7 @@ namespace MapExtPDX
 
         // -- UI Tab --
         public const string kInGameUIGroup = "InGameUI";
+        public const string kDashboardSectionsGroup = "DashboardSections";
 
         // -- Developer Tab --
         public const string kPopDiagGroup = "PopDiag";
@@ -191,6 +198,13 @@ namespace MapExtPDX
                 ModeRestartPrompt.Show(PatchModeChoice);
             }
         }
+
+        /// <summary>
+        /// 推荐配套工具 MapExTools 的一行说明，置顶于首页最上方（使用普通只读 ValueField 以保持上下居中对齐，并支持悬停显示右侧简介）。
+        /// 只读计算属性，不写入设定文件。
+        /// </summary>
+        [SettingsUISection(kMapSizeModeTab, kCompanionGroup)]
+        public string CompanionToolTip => string.Empty;
 
         #endregion
 
@@ -497,8 +511,9 @@ namespace MapExtPDX
 
         /// <summary>
         /// 购物概率人口压制系数。值越大，人口越多时购物概率衰减越快。
-        /// 原版硬编码 0.0004f。
+        /// 原版硬编码 0.0004f；CS2 1.7.0f 暂未生效，隐藏游戏内滑块并保留键以兼容既有 .coc。
         /// </summary>
+        [SettingsUIHidden]
         [SettingsUISection(kMiscTab, kEcoBehaviorGroup)]
         [SettingsUISlider(min = 1, max = 20, step = 1, scalarMultiplier = 10000, unit = Game.UI.Unit.kInteger)]
         public float ShoppingTrafficReduction { get; set; } = 0.0004f;
@@ -543,7 +558,9 @@ namespace MapExtPDX
         /// 每个 chunk 凑满即跳出该 chunk 的实体遍历（Early Exit），减少单 chunk 内后续评估；所有 chunk 仍会遍历。
         /// 多数候选 cost=0，A* 端以实际路径距离排序，提前退出几乎无质量损失；
         /// 稀缺设施自带保护：合格候选稀少时不会触发提前跳出，自然遍历完全部实体。默认 6。
+        /// CS2 1.7.0f 休闲暂退原版引擎，隐藏游戏内滑块并保留键以兼容既有 .coc。
         /// </summary>
+        [SettingsUIHidden]
         [SettingsUISection(kMiscTab, kEcoBehaviorGroup)]
         [SettingsUISlider(min = 3, max = 15, step = 1, scalarMultiplier = 1, unit = Game.UI.Unit.kInteger)]
         public int LeisureCandidateCap { get; set; } = 6;
@@ -1041,23 +1058,23 @@ namespace MapExtPDX
         // --- Dashboard 默认展开区块 ---
 
         /// <summary>打开时默认展开“城市统计”区块</summary>
-        [SettingsUISection(kUITab, kInGameUIGroup)]
+        [SettingsUISection(kUITab, kDashboardSectionsGroup)]
         public bool DashboardDefaultCityStats { get; set; } = true;
 
         /// <summary>打开时默认展开“住宅市场”区块</summary>
-        [SettingsUISection(kUITab, kInGameUIGroup)]
+        [SettingsUISection(kUITab, kDashboardSectionsGroup)]
         public bool DashboardDefaultResidential { get; set; } = true;
 
         /// <summary>打开时默认展开“商业市场”区块</summary>
-        [SettingsUISection(kUITab, kInGameUIGroup)]
+        [SettingsUISection(kUITab, kDashboardSectionsGroup)]
         public bool DashboardDefaultCommercial { get; set; } = true;
 
         /// <summary>打开时默认展开“人口活动”区块</summary>
-        [SettingsUISection(kUITab, kInGameUIGroup)]
+        [SettingsUISection(kUITab, kDashboardSectionsGroup)]
         public bool DashboardDefaultActivity { get; set; } = true;
 
         /// <summary>打开时默认展开“其他”区块</summary>
-        [SettingsUISection(kUITab, kInGameUIGroup)]
+        [SettingsUISection(kUITab, kDashboardSectionsGroup)]
         public bool DashboardDefaultMisc { get; set; } = true;
 
         #endregion
@@ -1070,22 +1087,31 @@ namespace MapExtPDX
 
         #region Conflict Monitoring
 
+        // 以下四项显示在首页末尾的"兼容性与运行状态"组：系统状态含降级与待重启（模式改动也算），与所有玩家相关。
+        // 为缩短首页：冲突警告没有内容时隐藏；刷新按钮只在游戏内起作用（ForceCheck 非游戏模式直接返回），主菜单隐藏
+
         /// <summary>启动时检测到的已知冲突 Mod 列表，由 ModConflictDetector 填充</summary>
-        [SettingsUISection(kMiscTab, kEcoSystemEnableGroup)]
+        [SettingsUISection(kMapSizeModeTab, kStatusGroup)]
         public string DetectedConflictMods => _detectedConflictMods;
         internal string _detectedConflictMods = "Not scanned";
 
-        /// <summary>冲突警告信息，由 Mod.OnLoadCore 经 ModConflictDetector 更新</summary>
-        [SettingsUISection(kMiscTab, kEcoSystemEnableGroup)]
+        /// <summary>冲突警告的默认值，表示没有警告；此时界面不显示"冲突警告"一项</summary>
+        internal const string kNoConflictWarning = "None";
+
+        /// <summary>冲突警告信息，由 Mod.OnLoadCore 经 ModConflictDetector 更新；没有警告时隐藏</summary>
+        [SettingsUISection(kMapSizeModeTab, kStatusGroup)]
+        [SettingsUIHideByCondition(typeof(ModSettings), nameof(IsConflictWarningEmpty))]
         public string ConflictWarning => _conflictWarning;
-        internal string _conflictWarning = "None";
+        internal string _conflictWarning = kNoConflictWarning;
+
+        public bool IsConflictWarningEmpty => _conflictWarning == kNoConflictWarning;
 
         /// <summary>
         /// 系统状态报告概要。模式或经济分组已改动、要重启才生效时，前面加上"待重启"与差异摘要
         /// （对照 <see cref="AppliedConfig"/>：本会话按 OnLoad 时的配置运行）；
         /// 本会话处于降级状态时，最前面再加上降级标签（见 <see cref="MapExtHealth"/>）。
         /// </summary>
-        [SettingsUISection(kMiscTab, kEcoSystemEnableGroup)]
+        [SettingsUISection(kMapSizeModeTab, kStatusGroup)]
         public string SystemStatusReport
         {
             get
@@ -1103,9 +1129,10 @@ namespace MapExtPDX
         /// <summary>InGame UI 悬停提示：列出已禁用/启用的系统组详情</summary>
         internal string _systemStatusTooltip = "";
 
-        /// <summary>手动刷新状态按钮，触发 ConflictMonitoringSystem 即时检查</summary>
-        [SettingsUISection(kMiscTab, kEcoSystemEnableGroup)]
+        /// <summary>手动刷新状态按钮，触发 ConflictMonitoringSystem 即时检查；只在游戏内起作用，主菜单隐藏</summary>
+        [SettingsUISection(kMapSizeModeTab, kStatusGroup)]
         [SettingsUIButton]
+        [SettingsUIHideByCondition(typeof(ModSettings), nameof(IsInMainMenu))]
         public bool RefreshStatus
         {
             set
@@ -1160,11 +1187,13 @@ namespace MapExtPDX
         [SettingsUISection(kDebugTab, kDebugGroup)]
         public bool DisableLoadGameValidation { get; set; } = false;
 
-        // 购车救援系统主开关（默认关闭，保险起见）
+        // 购车救援系统主开关（默认关闭；CS2 1.7.0f 临时停用并隐藏，保留键以兼容既有 .coc，待 master 修复后恢复）
+        [SettingsUIHidden]
         [SettingsUISection(kDebugTab, kDebugGroup)]
         public bool EnableVehicleRescue { get; set; } = false;
 
-        // 购车救援调试日志开关
+        // 购车救援调试日志开关（随购车救援一并临时隐藏，保留键以兼容既有 .coc）
+        [SettingsUIHidden]
         [SettingsUISection(kDebugTab, kDebugGroup)]
         [SettingsUIDisableByCondition(typeof(ModSettings), nameof(IsVehicleRescueDisabled))]
         public bool EnableRescueDebugLog { get; set; } = false;

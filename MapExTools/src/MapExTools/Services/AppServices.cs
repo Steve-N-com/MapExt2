@@ -20,6 +20,7 @@ public sealed class AppServices
         Coc = new CocSession(paths);
         RefreshGameLocation();
         Conflicts = new ConflictScanService(paths, Coc, () => GameLocation.Game?.GameDir);
+        Integrity = new IntegrityScanService(paths);
     }
 
     public UserDataPaths Paths { get; }
@@ -31,7 +32,7 @@ public sealed class AppServices
     /// <summary>启动读取配置失败（如文件被占用或无权限）时为 true：本次会话跳过写回，避免用默认值覆盖原文件。</summary>
     public bool ConfigReadOnly { get; }
 
-    /// <summary>启动游戏（计划 2.2）。</summary>
+    /// <summary>启动游戏。</summary>
     public GameLauncher Launcher { get; }
 
     /// <summary>窗口级共享的 MapExtPDX.coc 配置状态与待保存副本。</summary>
@@ -40,6 +41,9 @@ public sealed class AppServices
     /// <summary>后台只读模组冲突预检服务（v1.1）。</summary>
     public ConflictScanService Conflicts { get; }
 
+    /// <summary>独立按需异常模组检查服务（v1.2，不自动启动、不挂轮询）。</summary>
+    public IntegrityScanService Integrity { get; }
+
     /// <summary>游戏与 Steam 的位置。启动时找一次；打开启动页、改手动路径、点启动时重找。</summary>
     public GameLocateResult GameLocation { get; private set; } = GameLocateResult.None;
 
@@ -47,9 +51,9 @@ public sealed class AppServices
     {
         string? before = GameLocation.Game?.GameDir;
         GameLocation = LocateGame(Paths, Config);
-        if (Conflicts != null && !string.Equals(before, GameLocation.Game?.GameDir, StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(before, GameLocation.Game?.GameDir, StringComparison.OrdinalIgnoreCase))
         {
-            Conflicts.TriggerScan();
+            Conflicts?.TriggerScan();
         }
 
         return GameLocation;
@@ -80,6 +84,23 @@ public sealed class AppServices
                 MessageBox.Show(owner, text, Loc.Instance["App.Title"], MessageBoxButton.OK, MessageBoxImage.Warning);
             else
                 MessageBox.Show(text, Loc.Instance["App.Title"], MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
+    }
+
+    /// <summary>静默保存当前配置（用于关窗写回窗口几何）：遵守 <see cref="ConfigReadOnly"/>，写盘失败不弹窗拦截关窗。</summary>
+    public bool TrySaveConfigSilent()
+    {
+        if (ConfigReadOnly)
+            return false;
+
+        try
+        {
+            ConfigService.Save(Config);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
             return false;
         }
     }

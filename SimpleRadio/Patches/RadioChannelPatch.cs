@@ -10,7 +10,7 @@ namespace SimpleRadio.Patches
     /// 切台补丁。
     /// Prefix 记下旧电台队列里排着的那首，原版随后会丢掉它；
     /// Postfix 在切回时让那首先播（见 <see cref="PlaylistOrder"/>），
-    /// 并在频道选择完成后记录记忆，包含暂停或关闭播放时的切台。
+    /// 在频道选择完成后记录记忆（包含暂停或关闭播放时的切台），并通知 <see cref="SimpleRadioUISystem"/> 刷新歌单界面。
     /// </summary>
     [HarmonyPatch(typeof(Radio), nameof(Radio.currentChannel), MethodType.Setter)]
     internal static class RadioChannelPatch
@@ -47,6 +47,15 @@ namespace SimpleRadio.Patches
             catch (Exception e)
             {
                 Mod.Logger.Warn(e, "記錄電台選擇失敗。");
+            }
+
+            try
+            {
+                SimpleRadioUISystem.Instance?.NotifyChannelChanged(__instance);
+            }
+            catch (Exception e)
+            {
+                Mod.Logger.Warn(e, "更新歌单界面失败。");
             }
         }
     }

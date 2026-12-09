@@ -4,8 +4,10 @@ using MapExTools.Core.Coc;
 using MapExTools.Core.Config;
 using MapExTools.Core.Conflicts;
 using MapExTools.Core.Diagnostics;
+using MapExTools.Core.Integrity;
 using MapExTools.Core.Launch;
 using MapExTools.Core.Localization;
+using MapExTools.Core.Packages;
 using MapExTools.Core.Paths;
 using MapExtPDX.MapExt.Core;
 
@@ -39,7 +41,7 @@ public sealed class CommandLineContext
 }
 
 /// <summary>
-/// 执行命令行（计划 2.2 / Phase 4）：按选项改 <c>MapExtPDX.coc</c>、切换激活播放集、显示状态／播放集／模组列表与冲突报告、启动游戏。
+/// 执行命令行：按选项改 <c>MapExtPDX.coc</c>、切换激活播放集、显示状态／播放集／模组列表与冲突报告、启动游戏。
 /// 要写入设定、切换播放集或启动时先查游戏是否在运行，在运行就什么都不做、返回 2；所有播放集参数均在写盘前完成预检以防半截写盘；
 /// 正常结果写 output，错误与警告写 error。逻辑都在这里，界面程序只负责接上控制台。
 /// </summary>
@@ -74,6 +76,10 @@ public sealed class CommandLineRunner
             return ExitCodes.Success;
         }
 
+        // 独立的存档／地图文件操作，不读写 MapExtPDX.coc
+        if (options.HasPackageOperation)
+            return RunPackageOperation(options);
+
         // 目标值：--reset 先铺默认值，单项选项覆盖其上
         var target = new Dictionary<string, object>(StringComparer.Ordinal);
         if (options.Reset)
@@ -85,14 +91,14 @@ public sealed class CommandLineRunner
         foreach ((string key, object value) in options.Settings)
             target[key] = value;
 
-        // 1. 任何写操作（设定、激活播放集）或启动在游戏运行时立即拒绝，返回退出码 2
-        if ((target.Count > 0 || options.Launch || options.ActivatePlayset != null) && _context.IsGameRunning())
+        // 1. 任何写操作（设定、激活播放集、模组启停）或启动在游戏运行时立即拒绝，返回退出码 2
+        if ((target.Count > 0 || options.Launch || options.ActivatePlayset != null || options.HasModToggle) && _context.IsGameRunning())
         {
             ErrorLine("Cli.GameRunning");
             return ExitCodes.GameRunning;
         }
 
-        // 2. 统一前置校验：在写任何文件前，把 --activate-playset 与 --playset 的解析和锁/版本预检全部跑完，杜绝半截写盘
+        // 2. 统一前置校验：在写任何文件前，把 --activate-playset、--enable-mod/--disable-mod 与 --playset 的解析和锁/版本预检全部跑完，杜绝半截写盘
         string? activateTargetId = null;
         if (options.ActivatePlayset != null)
         {
@@ -111,15 +117,65 @@ public sealed class CommandLineRunner
         bool inspectIsActive = false;
         if (options.Playset != null)
         {
-            if (!TryResolveTargetPlayset(options.Playset, forActivation: false, out resolvedInspectPlaysetId, out inspectIsActive))
+            if (!TryResolveTargetPlayset(options.Playset, forActivation: options.HasModToggle, out resolvedInspectPlaysetId, out inspectIsActive))
                 return ExitCodes.Error;
+        }
 
+        string? toggleTargetId = null;
+        List<ModToggleRequest>? toggleRequests = null;
+        ModToggleResult? togglePrecheck = null;
+        if (options.HasModToggle)
+        {
+            toggleRequests = new List<ModToggleRequest>(options.EnableMods.Count + options.DisableMods.Count);
+            foreach (string id in options.EnableMods)
+                toggleRequests.Add(new ModToggleRequest(PlaysetModRef.PdxModsSource, id, Enable: true));
+            foreach (string id in options.DisableMods)
+                toggleRequests.Add(new ModToggleRequest(PlaysetModRef.PdxModsSource, id, Enable: false));
+
+            if (options.Playset != null)
+            {
+                toggleTargetId = resolvedInspectPlaysetId;
+            }
+            else
+            {
+                PlaysetCatalogResult catalog = PlaysetModScanner.ListPlaysets(_context.Paths);
+                if (!string.IsNullOrEmpty(catalog.ConfigError))
+                {
+                    ErrorLine("Conflicts.PlaysetReadError", catalog.ConfigError);
+                    return ExitCodes.Error;
+                }
+
+                if (!catalog.ConfigExists)
+                {
+                    ErrorLine("Conflicts.Activate.Err.ConfigMissing");
+                    return ExitCodes.Error;
+                }
+
+                if (string.IsNullOrWhiteSpace(catalog.ActivePlaysetId))
+                {
+                    ErrorLine("Cli.Toggle.NoActivePlayset");
+                    return ExitCodes.Error;
+                }
+
+                toggleTargetId = catalog.ActivePlaysetId;
+            }
+
+            togglePrecheck = PlaysetModToggler.Check(_context.Paths, toggleTargetId, toggleRequests, _context.IsGameRunning);
+            if (!togglePrecheck.IsSuccess)
+            {
+                _error.WriteLine(ConflictText.FormatToggleResult(togglePrecheck, _language));
+                return togglePrecheck.Status == ModToggleStatus.GameRunning ? ExitCodes.GameRunning : ExitCodes.Error;
+            }
+        }
+
+        if (options.Playset != null && options.Launch)
+        {
             // 若同时激活了别的播放集，判断最终将要激活的是否就是 --playset 目标
             bool effectiveInspectIsActive = activateTargetId != null
                 ? string.Equals(resolvedInspectPlaysetId, activateTargetId, StringComparison.Ordinal)
                 : inspectIsActive;
-            if (options.Launch && !effectiveInspectIsActive)
-                ErrorLine("Cli.Playset.ReadOnlyLaunchNote", options.Playset);
+            if (!effectiveInspectIsActive)
+                ErrorLine(options.HasModToggle ? "Cli.Toggle.InactiveLaunchNote" : "Cli.Playset.ReadOnlyLaunchNote", options.Playset);
         }
 
         // 3. 读写 MapExtPDX.coc：仅当写设定、--reset、--show、--check-conflicts 或 --launch 时要求合法；
@@ -185,7 +241,10 @@ public sealed class CommandLineRunner
             }
         }
 
-        // 4. 执行播放集激活（若失败直接返回，不继续启动游戏）
+        GameLocateResult? cachedLocation = null;
+        GameLocateResult GetLocation() => cachedLocation ??= _context.LocateGame();
+
+        // 4. 执行播放集切换或模组启停（两者互斥；若失败直接返回，不继续启动游戏）
         PlaysetActivationResult? activationResult = null;
         if (activateTargetId != null)
         {
@@ -197,17 +256,41 @@ public sealed class CommandLineRunner
             }
         }
 
+        if (toggleTargetId != null && toggleRequests != null)
+        {
+            // 写前读取快照，供逐项显示名与高风险影响分析使用（依赖分析需对比写前状态与胜出程序集）
+            PlaysetScanResult? preToggleScan = null;
+            if (togglePrecheck?.Status == ModToggleStatus.Applied)
+            {
+                try
+                {
+                    string? gameDir = TryGetGameDirQuietly(GetLocation);
+                    preToggleScan = PlaysetModScanner.Scan(_context.Paths, gameDir, toggleTargetId);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or BadImageFormatException)
+                {
+                    // 仅影响显示名与影响提示，不阻断合法写入
+                }
+            }
+
+            ModToggleResult toggleResult = PlaysetModToggler.Apply(_context.Paths, toggleTargetId, toggleRequests, _context.IsGameRunning);
+            if (!toggleResult.IsSuccess)
+            {
+                _error.WriteLine(ConflictText.FormatToggleResult(toggleResult, _language));
+                return toggleResult.Status == ModToggleStatus.GameRunning ? ExitCodes.GameRunning : ExitCodes.Error;
+            }
+
+            EmitModToggleOutcome(toggleResult, toggleRequests, preToggleScan);
+        }
+
         // 5. MapEx 判定与诊断：
-        // 有 --check-conflicts / --list-mods 且未另传 --playset 时，先做诊断扫描并复用其 Playset 判定输出激活结果与护栏 ⑥ 警告（只扫一遍）；
+        // 有 --check-conflicts / --list-mods 且未另传 --playset 时，先做诊断扫描并复用其 Playset 判定输出激活结果与目标未启用 MapEx（或待下载）的警告（只扫一遍）；
         // 否则（无诊断，或 --playset 指向另一播放集）对激活目标单独跑轻量的 PlaysetModScanner.Scan（不解析方法体 IL）
         bool diagnosticsFailed = false;
         try
         {
             bool hasDiagScan = options.CheckConflicts || options.ListMods;
             bool reuseDiagForActivation = activationResult != null && hasDiagScan && resolvedInspectPlaysetId == null;
-
-            GameLocateResult? cachedLocation = null;
-            GameLocateResult GetLocation() => cachedLocation ??= _context.LocateGame();
 
             ScannedModWorkspace? diagWorkspace = null;
             if (activationResult != null)
@@ -257,6 +340,24 @@ public sealed class CommandLineRunner
                 if (options.ListMods)
                     WriteModList(ws, report);
             }
+
+            if (options.CheckIntegrity)
+            {
+                if (hasDiagScan)
+                    _output.WriteLine();
+
+                ModIntegrityReport integrityReport = ModIntegrityScanner.Scan(
+                    _context.Paths,
+                    resolvedInspectPlaysetId);
+
+                if (!hasDiagScan && !string.IsNullOrEmpty(integrityReport.PlaysetConfigError))
+                {
+                    ErrorLine("Conflicts.PlaysetReadError", integrityReport.PlaysetConfigError);
+                    diagnosticsFailed = true;
+                }
+
+                WriteIntegrity(integrityReport);
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or BadImageFormatException or ArgumentException or NotSupportedException or OverflowException)
         {
@@ -268,9 +369,144 @@ public sealed class CommandLineRunner
             diagnosticsFailed = true;
         }
 
-        // 6. 执行启动（D16：诊断失败时仍启动，但 Launch 返回 GameRunning(2) 时以 2 为准不被 1 覆盖）
+        // 6. 执行启动（诊断失败时仍启动，但 Launch 返回 GameRunning(2) 时以 2 为准不被 1 覆盖）
         int code = options.Launch ? Launch() : ExitCodes.Success;
         return code == ExitCodes.GameRunning ? code : diagnosticsFailed ? ExitCodes.Error : code;
+    }
+
+    private void EmitModToggleOutcome(
+        ModToggleResult result,
+        IReadOnlyList<ModToggleRequest> requests,
+        PlaysetScanResult? preToggleScan)
+    {
+        _output.WriteLine(ConflictText.FormatToggleResult(result, _language));
+        if (result.Status != ModToggleStatus.Applied)
+            return;
+
+        var namesByKey = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (preToggleScan != null)
+        {
+            foreach (PlaysetModListItem item in preToggleScan.EffectiveAllModItems)
+                namesByKey.TryAdd(item.PackageKey, item.DisplayName);
+        }
+
+        foreach (ModToggleChange change in result.EffectiveAppliedChanges)
+        {
+            string modName = namesByKey.TryGetValue(change.PackageKey, out string? resolved)
+                ? resolved
+                : $"PDX:{change.SourceId}";
+            string stateWord = Strings.Get(
+                _language,
+                change.NewEnabled ? "Conflicts.Toggle.EnabledWord" : "Conflicts.Toggle.DisabledWord");
+            Line("Cli.Toggle.ItemLine", modName, change.SourceId, stateWord);
+        }
+
+        _output.WriteLine(ConflictText.FormatSyncNoticeAfterWrite(result, _language));
+
+        if (preToggleScan != null)
+        {
+            ModToggleImpactReport impact = ModToggleImpact.Analyze(preToggleScan, requests);
+            foreach (string warning in ConflictText.FormatImpactWarnings(impact, _language))
+                _error.WriteLine(warning);
+        }
+    }
+
+    private int RunPackageOperation(CommandLineOptions options)
+    {
+        if (options.RenameSave != null)
+        {
+            if (!TryResolvePackagePath(options.RenameSave, out string fullPath))
+                return ExitCodes.Error;
+
+            PackageRenameResult res = PackageRenamer.RenameSave(_context.Paths, fullPath, options.NewName ?? string.Empty, _context.IsGameRunning);
+            return EmitRenameResult(res);
+        }
+
+        if (options.PrefixSaveMode != null)
+        {
+            if (!TryResolvePackagePath(options.PrefixSaveMode, out string fullPath))
+                return ExitCodes.Error;
+
+            PackageRenameResult res = PackageRenamer.PrefixSaveMode(_context.Paths, fullPath, _context.IsGameRunning);
+            return EmitRenameResult(res);
+        }
+
+        if (options.EditMap != null)
+        {
+            if (!TryResolvePackagePath(options.EditMap, out string fullPath))
+                return ExitCodes.Error;
+
+            string localeId = options.MapLocale ?? _language;
+            var edits = new Dictionary<string, MapLocaleEdit>(StringComparer.OrdinalIgnoreCase)
+            {
+                [localeId] = MapLocaleEdit.FromNullable(options.MapTitle, options.MapDesc),
+            };
+            MapLocaleSaveResult res = MapLocaleEditor.SaveMapLocales(_context.Paths, fullPath, edits, _context.IsGameRunning);
+            string message = PackageEditText.FormatMapSaveResult(res, _context.Paths.Root, _language);
+            if (res.Status == MapLocaleSaveStatus.GameRunning)
+            {
+                _error.WriteLine(message);
+                return ExitCodes.GameRunning;
+            }
+
+            if (!res.IsSuccess)
+            {
+                _error.WriteLine(message);
+                return ExitCodes.Error;
+            }
+
+            _output.WriteLine(message);
+            if (res.Status == MapLocaleSaveStatus.Succeeded)
+            {
+                if (res.ClearedEnglishTitle)
+                    ErrorLine("Saves.Edit.EnTitleClearedWarning");
+                if (res.SameDisplayNamePaths is { Count: > 0 } same)
+                    ErrorLine("Saves.Edit.SameMapNameWarning", same.Count);
+            }
+
+            return ExitCodes.Success;
+        }
+
+        return ExitCodes.Error;
+    }
+
+    private int EmitRenameResult(PackageRenameResult res)
+    {
+        string message = PackageEditText.FormatRenameResult(res, _context.Paths.Root, _language);
+        if (res.Status == PackageRenameStatus.GameRunning)
+        {
+            _error.WriteLine(message);
+            return ExitCodes.GameRunning;
+        }
+
+        if (!res.IsSuccess)
+        {
+            _error.WriteLine(message);
+            return ExitCodes.Error;
+        }
+
+        _output.WriteLine(message);
+        if (res.Status == PackageRenameStatus.Succeeded && res.IsAutoSave)
+            ErrorLine("Saves.Edit.AutoSaveWarning");
+        return ExitCodes.Success;
+    }
+
+    private bool TryResolvePackagePath(string rawPath, out string fullPath)
+    {
+        try
+        {
+            string trimmed = rawPath.Trim();
+            fullPath = Path.IsPathRooted(trimmed)
+                ? Path.GetFullPath(trimmed)
+                : Path.GetFullPath(Path.Combine(_context.Paths.Root, trimmed));
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            ErrorLine("Cli.Error", ex.Message);
+            fullPath = string.Empty;
+            return false;
+        }
     }
 
     private bool _activationOutcomePrinted;
@@ -502,6 +738,24 @@ public sealed class CommandLineRunner
             foreach (ConflictFinding finding in item.Findings)
             {
                 _output.WriteLine("  - " + ConflictText.DescribeFinding(finding, evalSettings, _language));
+            }
+        }
+    }
+
+    private void WriteIntegrity(ModIntegrityReport report)
+    {
+        _output.WriteLine(IntegrityText.StatusBanner(report, _language).Value);
+        _output.WriteLine(IntegrityText.HeaderSummary(report, _language));
+        _output.WriteLine(IntegrityText.ScopeNote(_language));
+
+        foreach (ModIntegrityItem item in report.Items)
+        {
+            string ver = IntegrityText.VersionLabel(item);
+            string verPart = string.IsNullOrEmpty(ver) ? string.Empty : " " + ver;
+            _output.WriteLine($"[{IntegrityText.SeverityBadge(item.Severity, _language)}] {item.DisplayName}{verPart} · {IntegrityText.SourceLabel(item, _language)}");
+            foreach (IntegrityFinding finding in item.Findings)
+            {
+                _output.WriteLine("  - " + IntegrityText.DescribeFinding(finding, _language));
             }
         }
     }

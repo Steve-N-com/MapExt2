@@ -1,10 +1,17 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Reflection.PortableExecutable;
 using MapExTools.Core.CommandLine;
 using MapExTools.Core.Config;
+using MapExTools.Core.Integrity;
 using MapExTools.Core.Launch;
 using MapExTools.Core.Localization;
+using MapExTools.Core.Packages;
 using MapExTools.Core.Paths;
+using MapExTools.Tests.Conflicts;
+using MapExTools.Tests.Packages;
 
 namespace MapExTools.Tests.CommandLine;
 
@@ -105,7 +112,7 @@ public sealed class CommandLineRunnerTests : IDisposable
 
         Assert.Equal(ExitCodes.Success, code);
         Assert.Contains("  地图尺寸模式：ModeA 57km（默认）", output);
-        Assert.Contains("    RCI需求调节系统组：开（默认）", output);
+        Assert.Contains("    RCI 需求调节系统组：开（默认）", output);
         Assert.Contains(Text("Startup.NoFile"), output);
         Assert.Contains(@"游戏：D:\Games\Steam\steamapps\common\Cities Skylines II\Cities2.exe（经 Steam 找到）", output);
         Assert.Contains("启动方式：直接启动 Cities2.exe（推荐）", output);
@@ -201,7 +208,7 @@ public sealed class CommandLineRunnerTests : IDisposable
         (int code, string output) = Run("--demand", "off", "--launch");
 
         Assert.Equal(ExitCodes.Error, code);
-        Assert.Contains("设定文件格式有误：第 4 行第 5 列：两项之间缺少逗号", output);
+        Assert.Contains("设置文件格式有误：第 4 行第 5 列：两项之间缺少逗号", output);
         Assert.Contains(Text("Cli.LaunchRefusedCoc"), output);
         Assert.Equal(broken, ReadCoc());
         Assert.Empty(_started);
@@ -570,7 +577,7 @@ public sealed class CommandLineRunnerTests : IDisposable
         // 再次激活已是当前激活项的 Beta：AlreadyActive，退出码 0
         (int alreadyCode, string alreadyOut, _) = RunSplit("--activate-playset", "Beta");
         Assert.Equal(ExitCodes.Success, alreadyCode);
-        Assert.Contains("已经是当前激活播放集", alreadyOut, StringComparison.Ordinal);
+        Assert.Contains("已经是当前播放集", alreadyOut, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -618,10 +625,10 @@ public sealed class CommandLineRunnerTests : IDisposable
         Assert.DoesNotContain("Alpha Only Mod", stdout, StringComparison.Ordinal);
         Assert.Contains("尚未下载到本地", stderr, StringComparison.Ordinal);
 
-        // 同时附带 --show、--list-playsets、--list-mods 时，“已将…设为当前激活播放集”始终排在所有查询输出之前
+        // 同时附带 --show、--list-playsets、--list-mods 时，“已将…设为当前播放集”始终排在所有查询输出之前
         (int comboCode, string comboOut, _) = RunSplit("--activate-playset", "Alpha", "--show", "--list-playsets", "--list-mods");
         Assert.Equal(ExitCodes.Success, comboCode);
-        int posActivated = comboOut.IndexOf("已将「Alpha」设为当前激活播放集", StringComparison.Ordinal);
+        int posActivated = comboOut.IndexOf("已将“Alpha”设为当前播放集", StringComparison.Ordinal);
         int posShow = comboOut.IndexOf("地图尺寸模式", StringComparison.Ordinal);
         int posListPlaysets = comboOut.IndexOf("本地播放集", StringComparison.Ordinal);
         int posListMods = comboOut.IndexOf("模组列表 — Alpha", StringComparison.Ordinal);
@@ -653,4 +660,271 @@ public sealed class CommandLineRunnerTests : IDisposable
         Assert.Equal(string.Empty, stdout);
         Assert.Contains(Text("Conflicts.Activate.Err.ConfigMissing"), stderr, StringComparison.Ordinal);
     }
+
+    // === Phase 2（正例 14）：独立 CLI --check-integrity ===
+
+    [Fact]
+    public void Pos14_CheckIntegrity_StandaloneAndWithPlayset_Exits0AndDecouplesFromCheckConflicts()
+    {
+        // 纯 --check-integrity 不依赖游戏安装目录（即使 _location = None 也能完整执行）
+        _location = GameLocateResult.None;
+
+        // 活跃播放集 ps-active：干净 Mod；非活跃播放集 ps-alt：含 RWX 节谨慎 DLL + 非 PE 备注 DLL
+        string activeModDir = Path.Combine(Paths.ModsCacheDir, "pdx_mods", "50001_1");
+        string altModDir = Path.Combine(Paths.ModsCacheDir, "pdx_mods", "50002_1");
+        Directory.CreateDirectory(activeModDir);
+        Directory.CreateDirectory(altModDir);
+        File.WriteAllBytes(Path.Combine(activeModDir, "CleanActive.dll"), BuildMinimalPlainLib("CleanActive"));
+        byte[] rwxDll = SyntheticModBuilder.PatchManagedPeFirstSection(
+            BuildMinimalPlainLib("SuspectAlt"),
+            addCharacteristics: SectionCharacteristics.MemExecute | SectionCharacteristics.MemWrite);
+        File.WriteAllBytes(Path.Combine(altModDir, "SuspectAlt.dll"), rwxDll);
+        File.WriteAllBytes(Path.Combine(altModDir, "libmac.dll"), [0xCF, 0xFA, 0xED, 0xFE, 0x07, 0x00, 0x00, 0x01]);
+
+        File.WriteAllText(Paths.PdxModsCacheFile, """
+            {
+              "items": [
+                { "source": "pdx_mods", "id": "50001", "version": "1", "userModVersion": "1.0.0", "displayName": "Clean Active Mod" },
+                { "source": "pdx_mods", "id": "50002", "version": "1", "userModVersion": "2.1.0", "displayName": "Suspect Alt Mod" }
+              ]
+            }
+            """);
+        File.WriteAllText(Paths.PlaysetConfigFile, """
+            {
+              "activePlaysetId": "ps-active",
+              "playsets": [
+                {
+                  "id": "ps-active",
+                  "presentation": { "name": "Active Clean Set" },
+                  "mods": [ { "source": "pdx_mods", "sourceId": "50001", "isEnabled": true } ]
+                },
+                {
+                  "id": "ps-alt",
+                  "presentation": { "name": "Alt Audit Set" },
+                  "mods": [ { "source": "pdx_mods", "sourceId": "50002", "isEnabled": true } ]
+                }
+              ]
+            }
+            """);
+
+        // 1. --help 包含 --check-integrity
+        (int helpCode, string helpOut) = Run("--help");
+        Assert.Equal(ExitCodes.Success, helpCode);
+        Assert.Contains("--check-integrity", helpOut, StringComparison.Ordinal);
+
+        // 2. 故意写坏 MapExtPDX.coc：纯 --check-integrity 不依赖 .coc 也不依赖游戏目录，正常退出码 0
+        WriteCoc("MapExtPDX\r\n{\n    \"PatchModeChoice\": \"ModeA\"\n    \"EnableDemandEcoSystem\": true\n}\r\n");
+
+        (int activeCode, string activeOut, string activeErr) = RunSplit("--check-integrity");
+        Assert.Equal(ExitCodes.Success, activeCode);
+        Assert.Equal(string.Empty, activeErr);
+        Assert.Contains("Active Clean Set", activeOut, StringComparison.Ordinal);
+        Assert.Contains(IntegrityText.ScopeNote(Lang), activeOut, StringComparison.Ordinal);
+        Assert.Contains(Strings.Get(Lang, "Integrity.Disclaimer"), activeOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("Suspect Alt Mod", activeOut, StringComparison.Ordinal);
+
+        // 3. --check-integrity --playset ps-alt：检测出 Caution（RWX）与 Info（非 PE），退出码仍为 0
+        (int altCode, string altOut, string altErr) = RunSplit("--check-integrity", "--playset", "ps-alt");
+        Assert.Equal(ExitCodes.Success, altCode);
+        Assert.Equal(string.Empty, altErr);
+        Assert.Contains("Alt Audit Set", altOut, StringComparison.Ordinal);
+        Assert.Contains(IntegrityText.ScopeNote(Lang), altOut, StringComparison.Ordinal);
+        Assert.Contains($"[{IntegrityText.SeverityBadge(IntegritySeverity.Caution, Lang)}] Suspect Alt Mod v2.1.0", altOut, StringComparison.Ordinal);
+        Assert.Contains("SuspectAlt.dll", altOut, StringComparison.Ordinal);
+        Assert.Contains("libmac.dll", altOut, StringComparison.Ordinal);
+
+        // 4. 恢复合法 .coc 后运行 --check-conflicts --playset ps-alt：绝不混入任何完整性检查文案或徽章
+        WriteCoc("MapExtPDX\r\n{\n    \"PatchModeChoice\": \"ModeA\"\n}\r\n");
+        (int confCode, string confOut, string confErr) = RunSplit("--check-conflicts", "--playset", "ps-alt");
+        Assert.Equal(ExitCodes.Success, confCode);
+        Assert.Equal(string.Empty, confErr);
+        Assert.DoesNotContain(IntegrityText.SeverityBadge(IntegritySeverity.Caution, Lang), confOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("RWX", confOut, StringComparison.Ordinal);
+
+        // 5. playset_config.json 损坏时 --check-integrity 与 --check-conflicts 对齐：写 stderr 并返回退出码 Error(1)
+        File.WriteAllText(Paths.PlaysetConfigFile, "{ broken json");
+        (int brokenCode, _, string brokenErr) = RunSplit("--check-integrity");
+        Assert.Equal(ExitCodes.Error, brokenCode);
+        Assert.False(string.IsNullOrWhiteSpace(brokenErr));
+    }
+
+    [Fact]
+    public void PackageRenameAndPrefix_WorkWithRelativePath_EmitAutoSaveWarning_AndRespectGameRunning()
+    {
+        string savePath = Path.Combine(Paths.SavesDir, "Slot", "AutoCity.cok");
+        string json = CokTestData.SaveJson(["MapExt2", "MapEXT_CoreValue=4"]).Replace("\"autoSave\":false", "\"autoSave\":true");
+        new CokBuilder()
+            .Asset("City.SaveGameMetadata", CokTestData.Utf8WithBom(json), CokTestData.SaveGuid)
+            .Asset("City.SaveGameData", [1, 2, 3], CokTestData.DataGuid)
+            .Save(savePath);
+        File.WriteAllText(savePath + ".cid", CokTestData.SaveGuid);
+
+        // 游戏运行中返回 2 且不改动文件
+        _gameRunning = true;
+        (int runCode, _, string runErr) = RunSplit("--rename-save", "Saves/Slot/AutoCity.cok", "--new-name", "Renamed");
+        Assert.Equal(ExitCodes.GameRunning, runCode);
+        Assert.False(string.IsNullOrWhiteSpace(runErr));
+        Assert.True(File.Exists(savePath));
+
+        // 正常改名（不依赖 .coc 是否存在），自动存档在 stderr 输出警示
+        _gameRunning = false;
+        (int okCode, string okOut, string okErr) = RunSplit("--rename-save", "Saves/Slot/AutoCity.cok", "--new-name", "Renamed #1");
+        Assert.Equal(ExitCodes.Success, okCode);
+        Assert.Contains("Renamed #1", okOut);
+        Assert.Contains(Text("Saves.Edit.AutoSaveWarning"), okErr);
+        string renamedPath = Path.Combine(Paths.SavesDir, "Slot", "Renamed %231.cok");
+        Assert.True(File.Exists(renamedPath));
+        Assert.True(File.Exists(renamedPath + ".cid"));
+
+        // 一键模式前缀（支持绝对路径）
+        (int preCode, string preOut, string preErr) = RunSplit("--prefix-save-mode", renamedPath);
+        Assert.Equal(ExitCodes.Success, preCode);
+        Assert.Contains("[57km] Renamed #1", preOut);
+        Assert.Contains(Text("Saves.Edit.AutoSaveWarning"), preErr);
+        string prefixedPath = Path.Combine(Paths.SavesDir, "Slot", "%5B57km%5D Renamed %231.cok");
+        Assert.True(File.Exists(prefixedPath));
+
+        // 再次加前缀返回 NoChanges (0) 且不报错
+        (int idemCode, string idemOut, string idemErr) = RunSplit("--prefix-save-mode", prefixedPath);
+        Assert.Equal(ExitCodes.Success, idemCode);
+        Assert.Contains(Text("Saves.Edit.NoChanges"), idemOut);
+        Assert.Equal(string.Empty, idemErr);
+
+        // 非法名称返回 Error (1)
+        (int badCode, _, string badErr) = RunSplit("--rename-save", prefixedPath, "--new-name", "~bad");
+        Assert.Equal(ExitCodes.Error, badCode);
+        Assert.False(string.IsNullOrWhiteSpace(badErr));
+    }
+
+    [Fact]
+    public void EditMap_DefaultsToCliLocale_PrintsBackupPath_AndWarnsOnClearedEnTitleAndSameName()
+    {
+        const string metaGuid = "10000000000000000000000000000001";
+        const string dataGuid = "10000000000000000000000000000002";
+        const string enGuid = "20000000000000000000000000000001";
+        Assert.True(LocaleAssetReader.TryCreateOfficialDocument("en-US", out LocaleAssetDocument? enDoc));
+        enDoc = LocaleAssetReader.WithKeyUpdated(enDoc!, "Maps.MAP_TITLE[River]", "River EN");
+
+        string map1 = Path.Combine(Paths.MapsDir, "River1.cok");
+        string map2 = Path.Combine(Paths.MapsDir, "River2.cok");
+        new CokBuilder()
+            .Asset("River.MapMetadata", CokTestData.Utf8WithBom(CokTestData.MapJson("River", "3288334336", [enGuid])), metaGuid)
+            .Asset("River.MapData", [1, 2, 3, 4], dataGuid)
+            .Asset("River_en-US.loc", LocaleAssetReader.Write(enDoc), enGuid)
+            .Save(map1);
+        File.Copy(map1, map2);
+
+        // 省略 --map-locale 时默认取当前 CLI 语言（zh-HANS）
+        (int code1, string out1, string err1) = RunSplit("--edit-map", "Maps/River1.cok", "--map-title", "江城", "--map-desc", "多行说明");
+        Assert.Equal(ExitCodes.Success, code1);
+        Assert.Contains("zh-HANS", out1);
+        Assert.Contains(".River1.cok.mapextools.bak", out1);
+        Assert.Contains("1", err1); // 同名地图警告
+        Assert.Equal("江城", CokPackageReader.Read(map1, PackageFolder.Maps).Map!.Titles["zh-HANS"]);
+
+        // 显式清空 en-US 标题：删键并输出英文标题清空警告
+        (int code2, _, string err2) = RunSplit("--edit-map", "Maps/River1.cok", "--map-locale", "en-US", "--map-title=");
+        Assert.Equal(ExitCodes.Success, code2);
+        Assert.Contains(Text("Saves.Edit.EnTitleClearedWarning"), err2);
+        Assert.False(CokPackageReader.Read(map1, PackageFolder.Maps).Map!.Titles.ContainsKey("en-US"));
+
+        // 游戏运行中返回 2
+        _gameRunning = true;
+        (int code3, _, _) = RunSplit("--edit-map", "Maps/River1.cok", "--map-title", "Blocked");
+        Assert.Equal(ExitCodes.GameRunning, code3);
+    }
+
+    [Fact]
+    public void ModToggle_PrechecksBeforeCocWrite_OutputsItemsAndSyncHint_AndWarnsOnStderr()
+    {
+        Directory.CreateDirectory(Paths.ModsCacheDir);
+        const string initialCoc = "MapExtPDX\r\n{\n    \"PatchModeChoice\": \"ModeA\"\n}\r\n";
+        WriteCoc(initialCoc);
+        File.WriteAllText(Paths.PdxModsCacheFile, """
+            {
+              "items": [
+                { "source": "pdx_mods", "id": "107939", "version": "1", "displayName": "MapExt" },
+                { "source": "pdx_mods", "id": "200", "version": "1", "displayName": "HelperMod", "dependencies": [{ "id": "999", "type": "MOD" }] },
+                { "source": "pdx_mods", "id": "300", "version": "1", "displayName": "AltMod" }
+              ]
+            }
+            """);
+        File.WriteAllText(Paths.PlaysetSyncFile, """
+            {
+              "playsets": [
+                { "id": "ps-active", "backends": [{ "id": "pdx_mods", "playsetId": "1", "lastSyncedAt": "2026-12-07T10:00:00.000Z" }] },
+                { "id": "ps-sub", "backends": [{ "id": "pdx_mods", "playsetId": "2", "follow": { "version": "1" } }] }
+              ]
+            }
+            """);
+        const string initialConfig =
+            "{\"configVersion\":1,\"activePlaysetId\":\"ps-active\",\"playsets\":[" +
+            "{\"id\":\"ps-active\",\"modifiedAt\":\"2026-12-07T10:00:00.000Z\",\"presentation\":{\"name\":\"Main\"}," +
+            "\"mods\":[{\"source\":\"pdx_mods\",\"sourceId\":\"107939\",\"isEnabled\":true},{\"source\":\"pdx_mods\",\"sourceId\":\"200\",\"isEnabled\":false}]}," +
+            "{\"id\":\"ps-sub\",\"modifiedAt\":\"2026-12-01T00:00:00.000Z\",\"presentation\":{\"name\":\"Followed\"}," +
+            "\"mods\":[{\"source\":\"pdx_mods\",\"sourceId\":\"300\",\"isEnabled\":true}]}" +
+            "]}";
+        File.WriteAllText(Paths.PlaysetConfigFile, initialConfig);
+
+        // 1. 游戏运行中返回 2，.coc 与 playset_config.json 均不变
+        _gameRunning = true;
+        (int runCode, _, _) = RunSplit("--mode", "ModeB", "--disable-mod", "107939");
+        Assert.Equal(ExitCodes.GameRunning, runCode);
+        Assert.Equal(initialCoc, File.ReadAllText(Paths.CocFile));
+        Assert.Equal(initialConfig, File.ReadAllText(Paths.PlaysetConfigFile));
+        _gameRunning = false;
+
+        // 2. 预检失败（缺失模组 404）时，.coc 也不写入
+        (int missCode, _, string missErr) = RunSplit("--mode", "ModeB", "--disable-mod", "404");
+        Assert.Equal(ExitCodes.Error, missCode);
+        Assert.Contains("404", missErr, StringComparison.Ordinal);
+        Assert.Equal(initialCoc, File.ReadAllText(Paths.CocFile));
+        Assert.Equal(initialConfig, File.ReadAllText(Paths.PlaysetConfigFile));
+
+        // 3. 正常修改当前播放集：stdout 输出摘要、逐项与同步提示；stderr 输出停用 MapEx 与缺失依赖警告，退出码仍为 0
+        (int okCode, string okOut, string okErr) = RunSplit("--disable-mod", "107939", "--enable-mod", "200");
+        Assert.Equal(ExitCodes.Success, okCode);
+        int idxSummary = okOut.IndexOf("Main", StringComparison.Ordinal);
+        int idxItem1 = okOut.IndexOf("HelperMod", StringComparison.Ordinal);
+        int idxItem2 = okOut.IndexOf("MapExt", StringComparison.Ordinal);
+        int idxSync = okOut.IndexOf(Text("Conflicts.Toggle.Sync.InSync"), StringComparison.Ordinal);
+        Assert.True(idxSummary >= 0 && idxItem1 > idxSummary && idxItem2 > idxItem1 && idxSync > idxItem2);
+        Assert.Contains(Text("Conflicts.Toggle.Impact.DisableMapExt"), okErr, StringComparison.Ordinal);
+        Assert.Contains("#999", okErr, StringComparison.Ordinal);
+
+        // 4. 重复执行返回 NoChange (0)
+        File.Delete(Paths.PlaysetConfigFile + ".bak");
+        (int noCode, string noOut, string noErr) = RunSplit("--disable-mod", "107939");
+        Assert.Equal(ExitCodes.Success, noCode);
+        Assert.Contains("Main", noOut, StringComparison.Ordinal);
+        Assert.Equal(string.Empty, noErr);
+        Assert.False(File.Exists(Paths.PlaysetConfigFile + ".bak"));
+
+        // 5. 修改非当前订阅播放集 + --launch：输出非当前提示，且不改动其 modifiedAt
+        (int subCode, string subOut, string subErr) = RunSplit("--playset", "ps-sub", "--disable-mod", "300", "--launch");
+        Assert.Contains(Text("Conflicts.Toggle.Sync.Subscribed"), subOut, StringComparison.Ordinal);
+        Assert.Contains("ps-sub", subErr, StringComparison.Ordinal);
+        Assert.Contains("2026-12-01T00:00:00.000Z", File.ReadAllText(Paths.PlaysetConfigFile), StringComparison.Ordinal);
+        // 测试环境未配置游戏路径时 --launch 返回 Error(1)，此处仅验证写入与非当前提示已生效
+        Assert.True(subCode is ExitCodes.Success or ExitCodes.Error);
+    }
+
+    [Fact]
+    public void ModToggle_WithoutActivePlayset_ReturnsError()
+    {
+        Directory.CreateDirectory(Paths.ModsCacheDir);
+        File.WriteAllText(Paths.PlaysetConfigFile, "{\"configVersion\":1,\"playsets\":[{\"id\":\"ps-1\",\"mods\":[{\"source\":\"pdx_mods\",\"sourceId\":\"100\",\"isEnabled\":true}]}]}");
+
+        (int code, _, string err) = RunSplit("--disable-mod", "100");
+        Assert.Equal(ExitCodes.Error, code);
+        Assert.Contains(Text("Cli.Toggle.NoActivePlayset"), err, StringComparison.Ordinal);
+    }
+
+    private static byte[] BuildMinimalPlainLib(string asmName) =>
+        SyntheticModBuilder.BuildModAssembly(asmName, new Version(1, 0, 0), (mod, _) =>
+        {
+            TypeBuilder tb = mod.DefineType($"{asmName}.Entry", TypeAttributes.Public | TypeAttributes.Class);
+            tb.DefineMethod("Ping", MethodAttributes.Public | MethodAttributes.Static, typeof(void), Type.EmptyTypes).GetILGenerator().Emit(OpCodes.Ret);
+            tb.CreateType();
+        });
 }

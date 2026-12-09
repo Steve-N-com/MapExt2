@@ -19,7 +19,7 @@ namespace SimpleRadio.Settings
 
     /// <summary>
     /// SimpleRadio 设置面板。
-    /// 提供只读信息展示、打开数据目录、热刷新电台、格式开关功能。
+    /// 提供只读状态统计、打开数据目录、热刷新电台、电台记忆、播放顺序与音频格式开关功能。
     /// </summary>
     /// <remarks>
     /// 類名刻意不叫 <c>ModSettings</c>：<see cref="ModSetting.ApplyAndSave"/> 傳的是
@@ -45,6 +45,7 @@ namespace SimpleRadio.Settings
         // === 内部状态 ===
         private int _stationCount;
         private int _songCount;
+        private int _ignoredCount;
         private bool _hasLoaded;
         private PlaybackOrder _playbackOrder = PlaybackOrder.Shuffle;
 
@@ -67,6 +68,9 @@ namespace SimpleRadio.Settings
 
         [SettingsUISection(kTabInfo, kGroupStatus)]
         public string SongInfo => _hasLoaded ? $"{_songCount}" : "—";
+
+        [SettingsUISection(kTabInfo, kGroupStatus)]
+        public string IgnoredInfo => _hasLoaded ? $"{_ignoredCount}" : "—";
 
         [SettingsUISection(kTabInfo, kGroupStatus)]
         public string DataPath => StationLoader.GetDataPath();
@@ -153,6 +157,7 @@ namespace SimpleRadio.Settings
                 if (ReferenceEquals(this, Mod.Instance?.Settings))
                 {
                     PlaylistOrder.OnModeChanged();
+                    SimpleRadioUISystem.Instance?.NotifyPlayModeChanged(value);
                 }
             }
         }
@@ -185,10 +190,11 @@ namespace SimpleRadio.Settings
         /// <summary>
         /// 由 StationLoader 在加载完成后调用，更新统计信息。
         /// </summary>
-        internal void UpdateLoadInfo(int stations, int songs)
+        internal void UpdateLoadInfo(int stations, int songs, int ignored)
         {
             _stationCount = stations;
             _songCount = songs;
+            _ignoredCount = ignored;
             _hasLoaded = true;
         }
 
@@ -196,6 +202,7 @@ namespace SimpleRadio.Settings
         {
             _stationCount = 0;
             _songCount = 0;
+            _ignoredCount = 0;
             _hasLoaded = false;
             EnableMP3 = true;
             EnableWAV = true;

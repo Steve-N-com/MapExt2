@@ -53,6 +53,13 @@ public partial class ModSettingsPage : UserControl
     private static readonly SolidColorBrush s_comDotBrush = CreateFrozenBrush(0x3B, 0x82, 0xF6);
     private static readonly SolidColorBrush s_indDotBrush = CreateFrozenBrush(0xF5, 0x9E, 0x0B);
 
+    // 名称本身已标明单位（为游戏内无单位滑块服务），数值框右侧不再重复叠加单位后缀
+    private static readonly HashSet<string> s_unitInLabelKeys = new(StringComparer.Ordinal)
+    {
+        "TerrainBrushRoadMargin",
+        "ShoppingTrafficReduction",
+    };
+
     private readonly Dictionary<OptionCategory, NavWidgets> _navItems = [];
     private readonly Dictionary<OptionGroup, GroupCardWidgets> _groupCards = [];
     private readonly Dictionary<string, KeyControlBinding> _bindings = new(StringComparer.Ordinal);
@@ -96,8 +103,6 @@ public partial class ModSettingsPage : UserControl
         public required OptionCategory Category { get; init; }
         public required Border CardBorder { get; init; }
         public required TextBlock TitleText { get; init; }
-        public required Border TimingBadge { get; init; }
-        public required TextBlock TimingText { get; init; }
         public required Button ResetButton { get; init; }
         public required Border NoteBanner { get; init; }
         public required TextBlock NoteText { get; init; }
@@ -175,10 +180,13 @@ public partial class ModSettingsPage : UserControl
                 {
                     FontSize = 11,
                     FontWeight = FontWeights.SemiBold,
+                    HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center,
                 };
                 var badgeBorder = new Border
                 {
+                    MinWidth = 20,
+                    BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(9),
                     Padding = new Thickness(7, 1, 7, 1),
                     Margin = new Thickness(6, 0, 0, 0),
@@ -228,25 +236,6 @@ public partial class ModSettingsPage : UserControl
                 VerticalAlignment = VerticalAlignment.Center,
             };
 
-            var timingText = new TextBlock { FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
-            var timingBadge = new Border
-            {
-                CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(8, 2, 8, 2),
-                VerticalAlignment = VerticalAlignment.Center,
-                Child = timingText,
-            };
-            if (StartupSettingsText.IsRestartGroup(group))
-            {
-                timingBadge.SetResourceReference(Border.BackgroundProperty, "SystemFillColorCautionBackgroundBrush");
-                timingText.SetResourceReference(TextBlock.ForegroundProperty, "SystemFillColorCautionBrush");
-            }
-            else
-            {
-                timingBadge.SetResourceReference(Border.BackgroundProperty, "SubtleFillColorSecondaryBrush");
-                timingText.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
-            }
-
             var resetButton = new Button
             {
                 Tag = group,
@@ -259,7 +248,6 @@ public partial class ModSettingsPage : UserControl
             resetButton.Click += OnResetGroupClick;
 
             var headerRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            headerRight.Children.Add(timingBadge);
             headerRight.Children.Add(resetButton);
             DockPanel.SetDock(headerRight, Dock.Right);
 
@@ -306,8 +294,6 @@ public partial class ModSettingsPage : UserControl
                 Category = category,
                 CardBorder = cardBorder,
                 TitleText = titleText,
-                TimingBadge = timingBadge,
-                TimingText = timingText,
                 ResetButton = resetButton,
                 NoteBanner = noteBanner,
                 NoteText = noteText,
@@ -694,7 +680,7 @@ public partial class ModSettingsPage : UserControl
                 rightPanel.Children.Add(slider);
                 rightPanel.Children.Add(numberBox);
 
-                if (key.Unit.Length > 0)
+                if (key.Unit.Length > 0 && !s_unitInLabelKeys.Contains(key.Name))
                 {
                     var unitText = new TextBlock
                     {
@@ -814,7 +800,6 @@ public partial class ModSettingsPage : UserControl
         foreach ((OptionGroup group, GroupCardWidgets card) in _groupCards)
         {
             card.TitleText.Text = StartupSettingsText.GroupLabel(group, lang);
-            card.TimingText.Text = StartupSettingsText.GroupTiming(group, lang);
             card.ResetButton.Content = Loc.Instance["Options.ResetGroup"];
             card.ResetButton.ToolTip = Loc.Instance["Options.ResetGroupTip"];
         }
@@ -833,7 +818,7 @@ public partial class ModSettingsPage : UserControl
                 StartupKeyInfo key = b.Key;
                 string label = StartupSettingsText.KeyLabel(key, lang);
                 string defaultText = StartupSettingsText.Value(key, key.DefaultValue, lang);
-                string tip = $"{StartupSettingsText.KeyTip(key, lang)}\n[{key.Name} · {Loc.Instance["Startup.Defaults"]}: {defaultText}]";
+                string tip = $"{StartupSettingsText.KeyTip(key, lang)}\n{Loc.Instance.Format("Options.TipKeyLine", key.Name, defaultText)}";
 
                 b.RowElement.ToolTip = tip;
                 if (b.LabelText != null)
@@ -1010,18 +995,23 @@ public partial class ModSettingsPage : UserControl
             {
                 nav.BadgeText.Text = $"● {catPending}";
                 nav.BadgeBorder.SetResourceReference(Border.BackgroundProperty, "SystemFillColorCautionBackgroundBrush");
+                nav.BadgeBorder.SetResourceReference(Border.BorderBrushProperty, "SystemFillColorCautionBrush");
                 nav.BadgeText.SetResourceReference(TextBlock.ForegroundProperty, "SystemFillColorCautionBrush");
+                nav.BadgeBorder.ToolTip = Loc.Instance.Format("Options.Nav.PendingTip", catPending);
                 nav.BadgeBorder.Visibility = Visibility.Visible;
             }
             else if (nonDefault > 0)
             {
                 nav.BadgeText.Text = nonDefault.ToString(CultureInfo.InvariantCulture);
-                nav.BadgeBorder.SetResourceReference(Border.BackgroundProperty, "SubtleFillColorSecondaryBrush");
+                nav.BadgeBorder.SetResourceReference(Border.BackgroundProperty, "ControlFillColorDefaultBrush");
+                nav.BadgeBorder.SetResourceReference(Border.BorderBrushProperty, "ControlStrokeColorDefaultBrush");
                 nav.BadgeText.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+                nav.BadgeBorder.ToolTip = Loc.Instance.Format("Options.Nav.NonDefaultTip", nonDefault);
                 nav.BadgeBorder.Visibility = Visibility.Visible;
             }
             else
             {
+                nav.BadgeBorder.ToolTip = null;
                 nav.BadgeBorder.Visibility = Visibility.Collapsed;
             }
         }

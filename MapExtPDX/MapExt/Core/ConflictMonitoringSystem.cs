@@ -24,7 +24,7 @@ namespace MapExtPDX.MapExt.Core
     /// 冲突诊断与运行期低频状态监控系统：
     /// <list type="bullet">
     /// <item>每次进入城市（<see cref="OnGameLoadingComplete"/>）或点击 RefreshStatus 时执行完整三层诊断（系统 <c>Enabled</c> 状态与未知双跑、本会话 Harmony 补丁存活／重叠、<c>CellMapSystem&lt;T&gt;.kMapSize == 14336</c> 回读）；</item>
-    /// <item>在 <see cref="OnUpdate"/> 中每 240 帧执行一次轻量缓存指针轮询（仅覆盖本会话被禁用的原版系统、扩展模式 18 个模拟核心宿主、Demand 宿主与 MapExt 替换系统；不含工具／UI／音频宿主）；</item>
+    /// <item>在 <see cref="OnUpdate"/> 中每 240 帧执行一次轻量缓存指针轮询（仅覆盖本会话被禁用的原版系统、扩展模式 20 个模拟核心宿主、Demand 宿主与 MapExt 替换系统；不含工具／UI／音频宿主）；</item>
     /// <item>原版系统被外部周期性重开时将其设回禁用并按需查询内存 IL 归因缓存（不宣称“已修复/已解决”）；模拟宿主或替换系统掉为 <c>false</c> 时<b>只报告不自动重开</b>，避免违背系统自身内部停用逻辑。</item>
     /// </list>
     /// <para>冲突结论日志的开头被 MapExTools 的 <c>MapExtLogSummary</c> 逐字匹配，改这些措辞时同步那边的前缀与单测。</para>
@@ -235,11 +235,11 @@ namespace MapExtPDX.MapExt.Core
         }
 
         /// <summary>
-        /// 对未经过入口闸门的游戏读档执行载入后补判（方案 A + D17）：
+        /// 对未经过入口闸门的游戏读档执行载入后补判：
         /// <list type="number">
         /// <item>地形尺寸不符（含原版 14 km 拉伸，受“禁止读档校验”控制）：先读 <see cref="MapSizeMismatchState.TerrainMapSize"/>，
         /// 为 0 时回退 <c>TerrainSystem.playableArea.x</c>（覆盖 None 模式及地形补丁失效场景）；</item>
-        /// <item>扩展模式降级态读同尺寸存档（D17，不受“禁止读档校验”控制）：<c>MapExtHealth.IsDegraded &amp;&amp; CurrentCoreValue &gt; 1</c>。</item>
+        /// <item>扩展模式降级态读同尺寸存档（不受“禁止读档校验”控制）：<c>MapExtHealth.IsDegraded &amp;&amp; CurrentCoreValue &gt; 1</c>。</item>
         /// </list>
         /// 命中任一条件即置 <c>DialogShown = true</c>、弹提示框、推持久通知条、逐帧压速暂停并开启回主菜单前拦截所有存档锁。
         /// </summary>
@@ -354,7 +354,8 @@ namespace MapExtPDX.MapExt.Core
                     {
                         if (Mod.IsUnloading || s_LoadGeneration != generation) return true;
                         GameManager gm = GameManager.instance;
-                        if (gm == null || gm.gameMode != GameMode.Game) return true;
+                        if (gm == null || gm.gameMode != GameMode.Game || IsGameTerminating(gm)) return true;
+                        if (gm.isGameLoading || gm.state != GameManager.State.WorldReady) return false;
 
                         var bindings = gm.userInterface?.appBindings;
                         if (bindings == null) return true;
@@ -468,11 +469,17 @@ namespace MapExtPDX.MapExt.Core
                     new LocalizedString("MAPEXT_MAPSIZE.MismatchMessage", null, locParams),
                     LocalizedString.Id("LOAD_VALIDATION.ConfirmOK"));
 
+                int generation = s_LoadGeneration;
                 Colossal.Core.MainThreadDispatcher.RegisterUpdater(() =>
                 {
                     try
                     {
-                        var bindings = GameManager.instance?.userInterface?.appBindings;
+                        if (Mod.IsUnloading || s_LoadGeneration != generation) return true;
+                        GameManager gm = GameManager.instance;
+                        if (gm == null || IsGameTerminating(gm)) return true;
+                        if (gm.isGameLoading || gm.state != GameManager.State.WorldReady) return false;
+
+                        var bindings = gm.userInterface?.appBindings;
                         bindings?.ShowMessageDialog(dialog, null);
                     }
                     catch (Exception ex)
@@ -552,11 +559,17 @@ namespace MapExtPDX.MapExt.Core
                         new LocalizedString(editor ? "MAPEXT_MAPSIZE.StretchEditorMessage" : "MAPEXT_MAPSIZE.StretchMessage", null, locParams),
                         LocalizedString.Id("LOAD_VALIDATION.ConfirmOK"));
 
+                    int generation = s_LoadGeneration;
                     Colossal.Core.MainThreadDispatcher.RegisterUpdater(() =>
                     {
                         try
                         {
-                            var bindings = GameManager.instance?.userInterface?.appBindings;
+                            if (Mod.IsUnloading || s_LoadGeneration != generation) return true;
+                            GameManager gm = GameManager.instance;
+                            if (gm == null || IsGameTerminating(gm)) return true;
+                            if (gm.isGameLoading || gm.state != GameManager.State.WorldReady) return false;
+
+                            var bindings = gm.userInterface?.appBindings;
                             bindings?.ShowMessageDialog(dialog, null);
                         }
                         catch (Exception ex)
@@ -686,10 +699,12 @@ namespace MapExtPDX.MapExt.Core
                 CheckModEnabled<WindSystem>(world, "CellSystem", conflicts, failedSystemTypes, ref okCount, ref totalChecked);
                 CheckModEnabled<WindSimulationSystem>(world, "CellSystem", conflicts, failedSystemTypes, ref okCount, ref totalChecked);
                 CheckModEnabled<AttractionSystem>(world, "CellSystem", conflicts, failedSystemTypes, ref okCount, ref totalChecked);
+                CheckModEnabled<DistrictUpkeepSystem>(world, "CellSystem", conflicts, failedSystemTypes, ref okCount, ref totalChecked);
                 CheckModEnabled<GroundWaterPollutionSystem>(world, "CellSystem", conflicts, failedSystemTypes, ref okCount, ref totalChecked);
                 CheckModEnabled<ObjectPolluteSystem>(world, "CellSystem", conflicts, failedSystemTypes, ref okCount, ref totalChecked);
                 CheckModEnabled<ZoneSpawnSystem>(world, "CellSystem", conflicts, failedSystemTypes, ref okCount, ref totalChecked);
                 CheckModEnabled<CitizenHappinessSystem>(world, "CellSystem", conflicts, failedSystemTypes, ref okCount, ref totalChecked);
+                CheckModEnabled<PollutionSensitivitySystem>(world, "CellSystem", conflicts, failedSystemTypes, ref okCount, ref totalChecked);
                 CheckModEnabled<PollutionTriggerSystem>(world, "CellSystem", conflicts, failedSystemTypes, ref okCount, ref totalChecked);
                 CheckModEnabled<PowerPlantAISystem>(world, "CellSystem", conflicts, failedSystemTypes, ref okCount, ref totalChecked);
                 CheckModEnabled<WaterPumpingStationAISystem>(world, "CellSystem", conflicts, failedSystemTypes, ref okCount, ref totalChecked);
@@ -874,17 +889,19 @@ namespace MapExtPDX.MapExt.Core
                 AddExpectedEnabledIfPresent<CommercialDemandSystem>(world, "Demand", false);
             }
 
-            // 严格仅纳入 18 个模拟核心宿主，不含 9 个常态禁用的工具／UI／音频宿主与 TerrainSystem/WaterSystem/AirwaySystem
+            // 严格仅纳入 20 个模拟核心宿主，不含 11 个常态禁用的工具／UI／音频宿主与 TerrainSystem/WaterSystem/AirwaySystem
             if (PatchManager.CurrentMode != PatchModeSetting.None)
             {
                 AddExpectedEnabledIfPresent<TelecomCoverageSystem>(world, "CellSystem", true);
                 AddExpectedEnabledIfPresent<WindSystem>(world, "CellSystem", true);
                 AddExpectedEnabledIfPresent<WindSimulationSystem>(world, "CellSystem", true);
                 AddExpectedEnabledIfPresent<AttractionSystem>(world, "CellSystem", true);
+                AddExpectedEnabledIfPresent<DistrictUpkeepSystem>(world, "CellSystem", true);
                 AddExpectedEnabledIfPresent<GroundWaterPollutionSystem>(world, "CellSystem", true);
                 AddExpectedEnabledIfPresent<ObjectPolluteSystem>(world, "CellSystem", true);
                 AddExpectedEnabledIfPresent<ZoneSpawnSystem>(world, "CellSystem", true);
                 AddExpectedEnabledIfPresent<CitizenHappinessSystem>(world, "CellSystem", true);
+                AddExpectedEnabledIfPresent<PollutionSensitivitySystem>(world, "CellSystem", true);
                 AddExpectedEnabledIfPresent<PollutionTriggerSystem>(world, "CellSystem", true);
                 AddExpectedEnabledIfPresent<PowerPlantAISystem>(world, "CellSystem", true);
                 AddExpectedEnabledIfPresent<WaterPumpingStationAISystem>(world, "CellSystem", true);
@@ -942,7 +959,7 @@ namespace MapExtPDX.MapExt.Core
                 }
             }
 
-            // 2. 检查 18 个模拟核心宿主与活跃替换系统是否掉为 Enabled == false：严格只报告、绝不自动重开！
+            // 2. 检查 20 个模拟核心宿主与活跃替换系统是否掉为 Enabled == false：严格只报告、绝不自动重开！
             for (int i = 0; i < _monitoredExpectedEnabled.Count; i++)
             {
                 CachedSystemRef item = _monitoredExpectedEnabled[i];
@@ -1148,7 +1165,12 @@ namespace MapExtPDX.MapExt.Core
                 {
                     try
                     {
-                        var bindings = GameManager.instance?.userInterface?.appBindings;
+                        if (Mod.IsUnloading) return true;
+                        GameManager gm = GameManager.instance;
+                        if (gm == null || IsGameTerminating(gm)) return true;
+                        if (gm.isGameLoading || gm.state != GameManager.State.WorldReady) return false;
+
+                        var bindings = gm.userInterface?.appBindings;
                         if (bindings == null) return true;
 
                         bindings.ShowConfirmationDialog(dialog, (int result) =>
@@ -1179,6 +1201,11 @@ namespace MapExtPDX.MapExt.Core
                 ModLog.Warn(Tag, $"显示 CellMap 冲突弹窗失败: {ex.Message}");
             }
         }
+
+        private static bool IsGameTerminating(GameManager gm) =>
+            gm.state == GameManager.State.Quitting
+            || gm.state == GameManager.State.WorldDisposed
+            || gm.state == GameManager.State.Terminated;
 
         private static string FormatLocalizedCriticalIssue(CriticalIssueItem item)
         {

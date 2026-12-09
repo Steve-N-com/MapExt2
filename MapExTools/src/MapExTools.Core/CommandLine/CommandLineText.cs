@@ -22,18 +22,40 @@ public static class CommandLineText
         rows.Add(("--launch", Get(language, "Cli.Usage.Launch")));
         rows.Add(("--show", Get(language, "Cli.Usage.Show")));
         rows.Add(("--check-conflicts", Get(language, "Cli.Usage.CheckConflicts")));
+        rows.Add(("--check-integrity", Get(language, "Cli.Usage.CheckIntegrity")));
         rows.Add(("--list-playsets", Get(language, "Cli.Usage.ListPlaysets")));
         rows.Add(("--list-mods", Get(language, "Cli.Usage.ListMods")));
         rows.Add(("--playset " + Get(language, "Cli.Usage.PlaysetArg"), Get(language, "Cli.Usage.Playset")));
         rows.Add(("--activate-playset " + Get(language, "Cli.Usage.PlaysetArg"), Get(language, "Cli.Usage.ActivatePlayset")));
+        string modIdsArg = Get(language, "Cli.Usage.ModIdsArg");
+        rows.Add(("--enable-mod " + modIdsArg, Get(language, "Cli.Usage.EnableMod")));
+        rows.Add(("--disable-mod " + modIdsArg, Get(language, "Cli.Usage.DisableMod")));
         rows.Add(("--lang <" + string.Join('|', UiLanguage.All) + ">", Get(language, "Cli.Usage.Lang")));
         rows.Add(("--help", Get(language, "Cli.Usage.Help")));
         rows.Add(null);
+        string fileArg = Get(language, "Cli.Usage.FileArg");
+        string nameArg = Get(language, "Cli.Usage.Name");
+        string localeArg = Get(language, "Cli.Usage.LocaleArg");
+        string textArg = Get(language, "Cli.Usage.TextArg");
+        rows.Add(("--rename-save " + fileArg, Get(language, "Cli.Usage.RenameSave")));
+        rows.Add(("--new-name " + nameArg, Get(language, "Cli.Usage.NewName")));
+        rows.Add(("--prefix-save-mode " + fileArg, Get(language, "Cli.Usage.PrefixSaveMode")));
+        rows.Add(("--edit-map " + fileArg, Get(language, "Cli.Usage.EditMap")));
+        rows.Add(("--map-locale " + localeArg, Get(language, "Cli.Usage.MapLocale")));
+        rows.Add(("--map-title " + textArg, Get(language, "Cli.Usage.MapTitle")));
+        rows.Add(("--map-desc " + textArg, Get(language, "Cli.Usage.MapDesc")));
+        rows.Add(null);
         rows.Add(("--user-data " + Get(language, "Cli.Usage.Folder"), Get(language, "Cli.Usage.UserData")));
-        rows.Add(("--game-process " + Get(language, "Cli.Usage.Name"), Get(language, "Cli.Usage.GameProcess")));
+        rows.Add(("--game-process " + nameArg, Get(language, "Cli.Usage.GameProcess")));
 
         int width = rows.Max(r => r == null ? 0 : DisplayWidth(r.Value.Syntax)) + 2;
-        string[] headings = [Get(language, "Cli.Usage.Settings"), Get(language, "Cli.Usage.Other"), Get(language, "Cli.Usage.Testing")];
+        string[] headings =
+        [
+            Get(language, "Cli.Usage.Settings"),
+            Get(language, "Cli.Usage.Other"),
+            Get(language, "Cli.Usage.Packages"),
+            Get(language, "Cli.Usage.Testing"),
+        ];
 
         var sb = new StringBuilder();
         sb.AppendLine(Get(language, "Cli.Usage.Header"));

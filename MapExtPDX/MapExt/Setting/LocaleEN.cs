@@ -37,11 +37,11 @@ namespace MapExtPDX
                 // --- Group: Main MapSize Mode ---
                 { m_Setting.GetOptionGroupLocaleID(ModSettings.kMainModeGroup), "Main MapSize Mode" },
                 {
-                    m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.PatchModeChoice)), "► Select MapSize Mode"
+                    m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.PatchModeChoice)), "► Map Size Mode"
                 },
                 {
                     m_Setting.GetOptionDescLocaleID(nameof(ModSettings.PatchModeChoice)),
-                    "⚠️ Changes require clicking the 'Apply Changes' button to take effect!\n\nMode List:\n - ModeA: 57km (4x4)  DEM:14m\n - ModeB: 28km (2x2)  DEM:7m\n - ModeC: 114km (8x8)  DEM:28m\n - ModeD: 43km (3x3)  DEM:10.5m (Experimental - Map size is not a power-of-two; some simulation systems may exhibit unexpected behavior)\n - Vanilla: 14km Vanilla(1x1) DEM:3.5m\n\nNotice:\n1. Extended map sizes suffer from lower DEM resolution, resulting in rougher graphics for mountains, ramps, and waterfronts. If you have high requirements for terrain smoothness, it is recommended to build a flatter map or use landscaping tools to mask areas.\n2. As map size increases, floating-point calculation deviation of the economic simulation data at the edges grows (causing false visuals). This is an unfixable engine limitation, especially noticeable in 114km mode. It is recommended to build active zones (Res/Com/Ind) in the center of the map.\n\n! [CRITICAL]: You MUST RESTART THE GAME after changing the map size mode before loading a save. Failure to do so will cause logic conflicts and may corrupt your save data!"
+                    "⚠️ Changes require clicking the 'Apply Changes' button to take effect!\n\nMode List:\n - ModeA: 57km (4x4)  DEM:14m\n - ModeB: 28km (2x2)  DEM:7m\n - ModeC: 114km (8x8)  DEM:28m\n - ModeD: 43km (3x3)  DEM:10.5m (Experimental - Map size is not a power-of-two; some simulation systems may exhibit unexpected behavior)\n - Vanilla: 14km Vanilla(1x1) DEM:3.5m\n\nNotice:\n1. Extended map sizes suffer from lower DEM resolution, resulting in rougher graphics for mountains, ramps, and waterfronts. If you have high requirements for terrain smoothness, it is recommended to build a flatter map or use landscaping tools to mask areas.\n2. As map size increases, floating-point calculation deviation of the economic simulation data at the edges grows (causing false visuals). This is an unfixable engine limitation, especially noticeable in 114km mode. It is recommended to build active zones (Res/Com/Ind) in the center of the map.\n\n⚠️ [CRITICAL]: You MUST completely restart the game after clicking 'Apply Changes'. Until you restart, this session keeps running in the current mode, and saves made for the new mode cannot be loaded."
                 },
                 {
                     m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.ModSettingCoreValue)),
@@ -71,11 +71,11 @@ namespace MapExtPDX
                     "Pre-allocates larger GPU StructuredBuffers on the first frame based on map scale multiplier, " +
                     "preventing runtime buffer reallocation stutter when many buildings/roads are visible.\n\n" +
                     "★ Recommended: ON for all large maps. No visual side effects.\n" +
-                    "★ Tip: Applies instantly, no restart required."
+                    "★ Tip: In-game changes apply the next time you load a save or start a new city."
                 },
                 {
                     m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.TerrainCascadeThrottle)),
-                    "⚠ Terrain Cascade Throttle (Experimental)"
+                    "⚠ Update Distant Terrain Less Often (Experimental)"
                 },
                 {
                     m_Setting.GetOptionDescLocaleID(nameof(ModSettings.TerrainCascadeThrottle)),
@@ -87,7 +87,7 @@ namespace MapExtPDX
                 },
                 {
                     m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.TerrainDownsampleThrottle)),
-                    "Backdrop Terrain Downsample Throttle"
+                    "Downsample Backdrop Only When Needed"
                 },
                 {
                     m_Setting.GetOptionDescLocaleID(nameof(ModSettings.TerrainDownsampleThrottle)),
@@ -216,7 +216,7 @@ namespace MapExtPDX
                 { m_Setting.GetOptionTabLocaleID(ModSettings.kMiscTab), "EconomyEX" },
 
                 // --- Group: Economy System Toggles ---
-                { m_Setting.GetOptionGroupLocaleID(ModSettings.kEcoSystemEnableGroup), "Economy System Toggles" },
+                { m_Setting.GetOptionGroupLocaleID(ModSettings.kEcoSystemEnableGroup), "Economy System Toggles (Applies After Restart)" },
                 {
                     m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.EnableDemandEcoSystem)),
                     "├─ RCI Demand Systems"
@@ -251,7 +251,7 @@ namespace MapExtPDX
                 },
                 {
                     m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.EnableResidentAIEcoSystem)),
-                    "└─ Resident AI Pathing System"
+                    "└─ Resident AI Pathing"
                 },
                 {
                     m_Setting.GetOptionDescLocaleID(nameof(ModSettings.EnableResidentAIEcoSystem)),
@@ -263,7 +263,7 @@ namespace MapExtPDX
                 },
                 {
                     m_Setting.GetOptionDescLocaleID(nameof(ModSettings.EnableDownstreamAIEcoSystem)),
-                    "Replaces PersonalCarAI, TaxiAI, LeisureSystem, and FindSchoolSystem with modded versions that use configurable MaxCost limits per travel purpose. Prevents vehicles from disappearing mid-route on large maps due to pathfinding cost exceeding the hardcoded 17000 cap.\n\n⚠️ Incompatible with mods that modify the same vehicle AI systems!\n⚠️ Restart Required.\n\n⚠️ Default: OFF (Beta)."
+                    "Replaces PersonalCarAI, TaxiAI, and FindSchoolSystem with modded versions that use configurable MaxCost limits per travel purpose (LeisureSystem temporarily falls back to vanilla in CS2 1.7.0f). Prevents vehicles from disappearing mid-route on large maps due to pathfinding cost exceeding the hardcoded 17000 cap.\n\n⚠️ Incompatible with mods that modify the same vehicle AI systems!\n⚠️ Restart Required.\n\n⚠️ Default: OFF (Beta)."
                 },
                 { m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.ResetEcoSystemToggles)), "Reset" },
                 {
@@ -274,6 +274,23 @@ namespace MapExtPDX
                     m_Setting.GetOptionWarningLocaleID(nameof(ModSettings.ResetEcoSystemToggles)),
                     "Are you sure you want to reset all economy system toggles to defaults?"
                 },
+                // --- 首页顶部：推荐配套工具（不显示组名，使用 ValueField 居中并支持悬停说明）---
+                // 注：说明中的“65”与 MapExTools StartupKeys 的受管键数一致，增删设置时需同步更新
+                {
+                    m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.CompanionToolTip)),
+                    "★ MapExTools: more settings, full conflict checks (see mod page)"
+                },
+                {
+                    m_Setting.GetOptionDescLocaleID(nameof(ModSettings.CompanionToolTip)),
+                    "Optional free, open-source Windows companion app for MapExt.\n\n" +
+                    "★ Edit all 65 MapExt settings offline before starting the game.\n" +
+                    "★ Switch map size modes and playsets, toggle mods offline, and launch without the Paradox Launcher.\n" +
+                    "★ Run full bytecode conflict pre-checks and experimental mod anomaly checks, inspect logs and heightmaps, rename .cok saves, and edit local map titles/descriptions.\n" +
+                    "★ Not bundled here — download from GitHub Releases (see the GitHub link on the MapExt mod page)."
+                },
+
+                // --- 首页末尾：兼容性与运行状态 ---
+                { m_Setting.GetOptionGroupLocaleID(ModSettings.kStatusGroup), "Compatibility and Runtime Status" },
                 { m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.DetectedConflictMods)), "Detected Conflict Mods" },
                 {
                     m_Setting.GetOptionDescLocaleID(nameof(ModSettings.DetectedConflictMods)),
@@ -287,9 +304,9 @@ namespace MapExtPDX
                 { m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.SystemStatusReport)), "System Status" },
                 {
                     m_Setting.GetOptionDescLocaleID(nameof(ModSettings.SystemStatusReport)),
-                    "Real-time status of economy system replacement pairs."
+                    "Runtime status of this session: shows DEGRADED if a critical patch failed to apply, and \"Restart pending\" if the map size mode or economy groups were changed and need a restart; then the economy system replacement checks."
                 },
-                { m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.RefreshStatus)), "↻ Refresh Status" },
+                { m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.RefreshStatus)), "Refresh Status" },
                 {
                     m_Setting.GetOptionDescLocaleID(nameof(ModSettings.RefreshStatus)),
                     "Click to manually refresh conflict detection and system status display."
@@ -324,7 +341,7 @@ namespace MapExtPDX
                 },
                 {
                     m_Setting.GetOptionDescLocaleID(nameof(ModSettings.LeisureMaxCost)),
-                    "Controls the maximum travel cost citizens are willing to endure to visit parks, landmarks, or sightseeing. A lower value prevents excessive pathfinding for aimless wandering.\n" +
+                    "Controls the maximum travel cost for the leisure trip leg when heading to a chosen destination (TripNeeded and PersonalCarAI). Since CS2 1.7.0f, leisure venue selection is handled by vanilla LeisureSystem with its dynamic TripPriority limit (default ~4250–12750), so this option only caps the trip leg after a destination is chosen.\n" +
                     "★ Recommended values:\n" +
                     " - 14km / 28km: 8000 ~ 12000\n" +
                     " - 57km / 114km: 12000 ~ 20000"
@@ -438,10 +455,11 @@ namespace MapExtPDX
                 },
                 {
                     m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.ShoppingTrafficReduction)),
-                    "Shopping Traffic Reduction Factor (x0.0001)"
+                    "Shopping Frequency Population Damping (×0.0001)"
                 },
                 {
                     m_Setting.GetOptionDescLocaleID(nameof(ModSettings.ShoppingTrafficReduction)),
+                    "[Hidden / Inactive in CS2 1.7.0f — household shopping aligns with vanilla 1.7.0f; retained for .coc compatibility, pending future evaluation]\n\n" +
                     "Controls how much city population suppresses per-household shopping probability. " +
                     "Formula: shopChance = 200 / sqrt(factor × population).\n" +
                     "Higher values mean faster probability decay as population grows, reducing commercial trade volume.\n\n" +
@@ -459,7 +477,7 @@ namespace MapExtPDX
                 },
                 {
                     m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.HouseholdResourceDemandMultiplier)),
-                    "Household Resource Demand Multiplier"
+                    "Household Purchase Amount Multiplier"
                 },
                 {
                     m_Setting.GetOptionDescLocaleID(nameof(ModSettings.HouseholdResourceDemandMultiplier)),
@@ -530,6 +548,7 @@ namespace MapExtPDX
                 },
                 {
                     m_Setting.GetOptionDescLocaleID(nameof(ModSettings.LeisureCandidateCap)),
+                    "[Hidden / Inactive in CS2 1.7.0f — leisure pathfinding temporarily falls back to vanilla; retained for .coc compatibility, pending future evaluation]\n\n" +
                     "Maximum number of qualified leisure venue candidates a leisure pathfind request collects from each entity chunk. " +
                     "Once the cap is reached, that chunk's scan exits early (Early Exit) instead of scoring every venue in it. " +
                     "Because the scan runs in parallel across chunks, the total candidates handed to the A* engine is roughly this cap times the number of chunks.\n" +
@@ -580,7 +599,7 @@ namespace MapExtPDX
                 },
                 {
                     m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.LandValueEnvironmentEffect)),
-                    "Environment Impact Factor"
+                    "Environment Effect on Land Value"
                 },
                 {
                     m_Setting.GetOptionDescLocaleID(nameof(ModSettings.LandValueEnvironmentEffect)),
@@ -705,7 +724,7 @@ namespace MapExtPDX
                 { m_Setting.GetOptionGroupLocaleID(ModSettings.kSaveConvertGroup), "Save Conversion (Experimental)" },
                 {
                     m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.EnableVanillaConversion)),
-                    "⚠ Map Extension Conversion (EXPERIMENTAL)"
+                    "⚠ Map Extension Conversion (Experimental)"
                 },
                 {
                     m_Setting.GetOptionDescLocaleID(nameof(ModSettings.EnableVanillaConversion)),
@@ -722,7 +741,7 @@ namespace MapExtPDX
                     "★ Known Issues:\n" +
                     " - Water simulation may need manual adjustment via MapExt in-game panel\n" +
                     " - Simulation instability may occur in expanded areas\n\n" +
-                    "★ Use at your own risk. Mutually exclusive with 'Disable World Backdrop' " +
+                    "★ Use at your own risk. Mutually exclusive with 'Disable World Backdrop Map' " +
                     "— enabling one greys out the other.\n" +
                     "⚠ Restart the game after conversion completes before playing the new save."
                 },
@@ -843,14 +862,17 @@ namespace MapExtPDX
                     m_Setting.GetOptionDescLocaleID(nameof(ModSettings.UIDetailPanelWidth)),
                     "Controls the width of the right detail panel (in rem). Can also be adjusted by dragging the panel edge in-game. Default: 220. Range: 200~450."
                 },
-                { m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.UIPanelHeight)), "Panel Height" },
+                { m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.UIPanelHeight)), "Menu Panel Height" },
                 {
                     m_Setting.GetOptionDescLocaleID(nameof(ModSettings.UIPanelHeight)),
                     "Controls the height of the left panel (in rem). Can also be adjusted by dragging the bottom edge in-game. Default: 1000. Range: 300~1000."
                 },
+
+                // --- Group: Dashboard Default Open Sections ---
+                { m_Setting.GetOptionGroupLocaleID(ModSettings.kDashboardSectionsGroup), "Dashboard Default Open Sections" },
                 {
                     m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.DashboardDefaultCityStats)),
-                    "Default Open: City Stats"
+                    "City Stats"
                 },
                 {
                     m_Setting.GetOptionDescLocaleID(nameof(ModSettings.DashboardDefaultCityStats)),
@@ -858,7 +880,7 @@ namespace MapExtPDX
                 },
                 {
                     m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.DashboardDefaultResidential)),
-                    "Default Open: Residential Market"
+                    "Residential Market"
                 },
                 {
                     m_Setting.GetOptionDescLocaleID(nameof(ModSettings.DashboardDefaultResidential)),
@@ -866,7 +888,7 @@ namespace MapExtPDX
                 },
                 {
                     m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.DashboardDefaultCommercial)),
-                    "Default Open: Commercial Market"
+                    "Commercial Market"
                 },
                 {
                     m_Setting.GetOptionDescLocaleID(nameof(ModSettings.DashboardDefaultCommercial)),
@@ -874,13 +896,13 @@ namespace MapExtPDX
                 },
                 {
                     m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.DashboardDefaultActivity)),
-                    "Default Open: Population Activity"
+                    "Population Activity"
                 },
                 {
                     m_Setting.GetOptionDescLocaleID(nameof(ModSettings.DashboardDefaultActivity)),
                     "When checked, the 'Population Activity' section will be expanded by default."
                 },
-                { m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.DashboardDefaultMisc)), "Default Open: Misc" },
+                { m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.DashboardDefaultMisc)), "Misc" },
                 {
                     m_Setting.GetOptionDescLocaleID(nameof(ModSettings.DashboardDefaultMisc)),
                     "When checked, the 'Misc' section will be expanded by default."
@@ -904,7 +926,7 @@ namespace MapExtPDX
                     " - HighRent Buildings: buildings with the high-rent warning flag\n\n" +
                     "Click 'Refresh' to update. This is a read-only diagnostic and does not affect the game state."
                 },
-                { m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.RefreshPopDiag)), "↻ Refresh Diagnostics" },
+                { m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.RefreshPopDiag)), "Refresh Diagnostics" },
                 {
                     m_Setting.GetOptionDescLocaleID(nameof(ModSettings.RefreshPopDiag)),
                     "Click to query the current ECS world for population health metrics. Results are displayed above."
@@ -914,17 +936,17 @@ namespace MapExtPDX
                 { m_Setting.GetOptionGroupLocaleID(ModSettings.kDebugGroup), "Debug" },
                 {
                     m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.DisableLoadGameValidation)),
-                    "× Disable LoadGame Validation"
+                    "× Skip Map Size Check on Load"
                 },
                 {
                     m_Setting.GetOptionDescLocaleID(nameof(ModSettings.DisableLoadGameValidation)),
                     "⚠️ WARNING! Enabled by default (unchecked). LoadGame validation prevents loading saves with incorrect map size modes, which corrupts saves!\n" +
-                    "Checking this will disable the validation. Only use this for special cases, such as unrecognised saves from older MapExt versions. Please ensure you've selected the correct 'MapSize Mode' before loading, or you might corrupt your save!\n" +
+                    "Checking this will disable the validation. Only use this for special cases, such as unrecognised saves from older MapExt versions. Please ensure you've selected the correct 'Map Size Mode' before loading, or you might corrupt your save!\n" +
                     "Always backup your saves before using this feature."
                 },
                 {
                     m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.EnableVehicleRescue)),
-                    "• Enable Vehicle Purchase Rescue"
+                    "• Enable Stuck Vehicle Rescue"
                 },
                 {
                     m_Setting.GetOptionDescLocaleID(nameof(ModSettings.EnableVehicleRescue)),
@@ -935,11 +957,11 @@ namespace MapExtPDX
                 },
                 {
                     m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.EnableRescueDebugLog)),
-                    "• Enable Vehicle Rescue Debug Log"
+                    "• Enable Stuck Vehicle Rescue Debug Log"
                 },
                 {
                     m_Setting.GetOptionDescLocaleID(nameof(ModSettings.EnableRescueDebugLog)),
-                    "Enable printing logs whenever the vehicle purchase rescue system performs a rescue, retry, or deletion.\n★ Keep disabled under normal gameplay to avoid log file bloat."
+                    "Enable printing logs whenever the stuck vehicle rescue system performs a rescue, retry, or deletion.\n★ Keep disabled under normal gameplay to avoid log file bloat."
                 },
                 {
                     m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.GhostVehicleScanReport)),
@@ -955,7 +977,7 @@ namespace MapExtPDX
                 },
                 {
                     m_Setting.GetOptionDescLocaleID(nameof(ModSettings.ScanGhostVehicles)),
-                    "Scans the current save for personal cars stuck without a parking lane and reports the count. Read-only — no changes are made; actual cleanup runs automatically at low frequency once the rescue system is enabled."
+                    "Scans the current save for personal cars stuck without a parking lane and reports the count. Read-only — no changes are made; automatic stuck vehicle rescue is temporarily paused in CS2 1.7.0f pending a fix."
                 },
                 {
                     m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.HeightmapExportDirection)),
@@ -967,7 +989,7 @@ namespace MapExtPDX
                 },
                 {
                     m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.HeightmapExportRaw)),
-                    "Also Export RAW"
+                    "Also Export 16-bit RAW (Headerless)"
                 },
                 {
                     m_Setting.GetOptionDescLocaleID(nameof(ModSettings.HeightmapExportRaw)),
