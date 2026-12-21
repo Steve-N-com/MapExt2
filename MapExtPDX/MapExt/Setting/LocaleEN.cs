@@ -27,7 +27,8 @@ namespace MapExtPDX
                 // ============================================================
                 // Mod Title
                 // ============================================================
-                { m_Setting.GetSettingsLocaleID(), "#MapExt" },
+                // 前导半角空格 (U+0020) 用于在游戏无 ICU 的 V8 localeCompare 下置顶（Cohtml nowrap 自动折叠不占宽）
+                { m_Setting.GetSettingsLocaleID(), " 🅼 MapExt" },
 
                 // ============================================================
                 // Tab 1: MapSize
@@ -822,7 +823,7 @@ namespace MapExtPDX
                 },
                 {
                     m_Setting.GetOptionDescLocaleID(nameof(ModSettings.EditorCollisionSkip)),
-                    "Allows you to bypass normal collision validation checks when placing objects in the Map Editor. 'Trees Only' skips validation specifically for trees, while 'All Objects' disables collision checks for all ploppables."
+                    "Allows you to bypass normal collision validation checks when placing objects in the Map Editor. 'Trees Only' applies only to single-tree placement (the tree brush still uses vanilla obstacle avoidance), while 'All Objects' disables collision checks for all ploppables."
                 },
                 {
                     m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.TerrainBrushRoadBlock)),

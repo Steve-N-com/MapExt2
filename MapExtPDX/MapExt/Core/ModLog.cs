@@ -4,8 +4,12 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
+using Colossal.Logging;
+using Colossal.Logging.Diagnostics;
 
 namespace MapExtPDX.MapExt.Core
 {
@@ -16,6 +20,8 @@ namespace MapExtPDX.MapExt.Core
     /// </summary>
     public static class ModLog
     {
+        private const string Tag = nameof(ModLog);
+
         #region 图标常量
 
         // 使用彩色 Emoji 图标，在日志查看器中更醒目
@@ -32,6 +38,14 @@ namespace MapExtPDX.MapExt.Core
 
         #region 格式模板
 
+        private static readonly object s_WriteLock = new object();
+        private static readonly Encoding s_Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+        private static bool s_NeedsAppend;
+
+        // 写文件失败、改写到 Player.log 的条数与首条时间（受 s_WriteLock 保护）；恢复写入时先补一行提示
+        private static int s_DivertedCount;
+        private static DateTime s_FirstDivertedAt;
+
         /// <summary>
         /// 统一格式: [MapExt|tag] icon message
         /// </summary>
@@ -39,22 +53,189 @@ namespace MapExtPDX.MapExt.Core
             => $"[MapExt|{tag}] {icon} {msg}";
 
         /// <summary>
-        /// 安全日志包装器。
-        /// Colossal UnityLogger.Internal_WriteStream 在引擎初始化早期阶段
-        /// 偶发 NullReferenceException（内部 context 对象尚未就绪），
-        /// 此方法通过 try-catch 防御该不可控的竞态条件，
-        /// 并回退到 UnityEngine.Debug.Log 确保日志不丢失。
+        /// 直接以 <c>FileStream</c> 写入 <c>Logs/MapExtPDX.log</c>（对齐 Colossal 日志行头格式）。
+        /// <para><b>为何绕过 <c>Colossal.Logging.UnityLogger</c></b>：
+        /// 原版 <c>UnityLogger.Open()</c> 使用裸 <c>catch { Close(); }</c> 吞掉文件打开失败
+        /// （杀毒软件扫描、云盘同步、外部独占锁、只读权限或磁盘满等），随后
+        /// <c>Internal_WriteStream()</c> 未对 <c>m_StreamWriter</c> 判空即调用
+        /// <c>SetSourceAndStd</c> 抛出 <c>NullReferenceException</c>；该异常又在
+        /// <c>CustomLogHandler.LogFormat()</c> 内部被捕获并转发给 <c>LogException</c> →
+        /// <c>ErrorDialogManager.OnException</c>（不检查 <c>showsErrorsInUI</c>），
+        /// 因此外层 <c>try-catch</c> 与 <c>SetShowsErrorsInUI(false)</c> 均无法拦截 UI 红窗。</para>
+        /// <para>进程内首次成功打开使用 <c>FileMode.Create</c>（保持每次启动覆盖旧日志的约定），
+        /// 后续使用 <c>FileMode.Append</c>；共享模式为 <c>ReadWrite | Delete</c> 且写完即关，不常驻句柄。
+        /// 仅复用 <see cref="Mod.Logger"/> 的 <c>logPath</c> 与 <c>isLevelEnabled</c>。</para>
+        /// <para>无异常对象的 <c>Error</c> 在消息行后附调用方堆栈（对齐原版 <c>showsStackTraceAboveLevels</c>
+        /// 默认为 <c>Error</c> 时的输出）。写文件失败的条目改写到 <c>Player.log</c> 并计数，
+        /// 恢复写入时先补一行 <c>WARN</c> 提示，说明缺了多少条、从何时起。</para>
         /// </summary>
-        private static void SafeLog(Action logAction, string fallbackMsg)
+        private static void Write(Level level, string tag, string icon, string msg, Exception exception = null)
+        {
+            if (!IsLevelEnabled(level))
+                return;
+
+            string text = Fmt(tag, icon, msg);
+            // 加锁前取栈，不延长持锁时间；带异常对象时异常自带堆栈，不再追加
+            string callerStack = exception == null && level >= Level.Error ? CaptureCallerStack() : null;
+            bool written = false;
+            string logPath = ResolveLogPath();
+
+            if (!string.IsNullOrEmpty(logPath))
+            {
+                lock (s_WriteLock)
+                {
+                    try
+                    {
+                        string dir = Path.GetDirectoryName(logPath);
+                        if (!string.IsNullOrEmpty(dir))
+                            Directory.CreateDirectory(dir);
+
+                        FileMode mode = s_NeedsAppend ? FileMode.Append : FileMode.Create;
+                        using (var stream = new FileStream(
+                            logPath,
+                            mode,
+                            FileAccess.Write,
+                            FileShare.ReadWrite | FileShare.Delete))
+                        {
+                            // 仅在真正打开成功后切为追加；若首条写入撞锁失败，后续首次成功仍覆盖上次启动日志
+                            s_NeedsAppend = true;
+                            using (var writer = new StreamWriter(stream, s_Utf8NoBom))
+                            {
+                                if (s_DivertedCount > 0)
+                                {
+                                    string since = s_FirstDivertedAt.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+                                    WriteHeader(writer, Level.Warn);
+                                    writer.WriteLine(Fmt(Tag, IconWarn,
+                                        $"此前有 {s_DivertedCount} 条日志（{since} 起）因本文件无法写入，已改写到 Player.log"));
+                                }
+
+                                WriteHeader(writer, level);
+                                writer.WriteLine(text);
+                                if (exception != null)
+                                    writer.WriteLine(exception);
+                                else if (callerStack != null)
+                                    writer.Write(callerStack);   // 每帧一行，已含换行
+                            }
+                        }
+
+                        s_DivertedCount = 0;
+                        written = true;
+                    }
+                    catch
+                    {
+                        // I/O、权限或独占锁异常在此吸收：记入改写计数，释放文件锁后回退至 Player.log
+                        if (s_DivertedCount++ == 0)
+                            s_FirstDivertedAt = DateTime.Now;
+                    }
+                }
+            }
+            else
+            {
+                lock (s_WriteLock)
+                {
+                    // 日志路径暂不可用，同样计入改写计数，待恢复写入时一并提示
+                    if (s_DivertedCount++ == 0)
+                        s_FirstDivertedAt = DateTime.Now;
+                }
+            }
+
+            if (!written || level >= Level.Warn)
+                TryWriteToPlayerLog(level, text, exception, written ? null : callerStack);
+        }
+
+        /// <summary>
+        /// 写行头 <c>[yyyy-MM-dd HH:mm:ss,fff] [LEVEL]  </c>，与原版 <c>DateTimeFormatter</c> 加默认两格缩进一致。
+        /// </summary>
+        private static void WriteHeader(StreamWriter writer, Level level)
+        {
+            writer.Write('[');
+            writer.Write(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss,fff", CultureInfo.InvariantCulture));
+            writer.Write("] [");
+            writer.Write(level.name);
+            writer.Write("]  ");
+        }
+
+        /// <summary>
+        /// 取调用方堆栈，格式与原版 ERROR 条目附带的堆栈相同。
+        /// 复用原版 <c>StackTraceHelper.ExtractStackTrace</c>：<c>skipFrames: 1</c> 跳过它自身，
+        /// <c>startAfter</c> 跳过栈顶所有 <see cref="ModLog"/> 帧，从业务调用方开始输出，不受 JIT 内联影响。
+        /// </summary>
+        private static string CaptureCallerStack()
         {
             try
             {
-                logAction();
+                string stack = StackTraceHelper.ExtractStackTrace(1, typeof(ModLog));
+                return string.IsNullOrEmpty(stack) ? null : stack;
             }
-            catch (NullReferenceException)
+            catch
             {
-                // Colossal Logger 内部 NRE — 回退到 Unity 原生日志
-                try { UnityEngine.Debug.Log(fallbackMsg); } catch { /* 静默 */ }
+                // 取栈失败不影响日志本身
+                return null;
+            }
+        }
+
+        private static bool IsLevelEnabled(Level level)
+        {
+            try
+            {
+                var logger = Mod.Logger;
+                return logger == null || logger.isLevelEnabled(level);
+            }
+            catch
+            {
+                // Logger 状态异常时默认放行，避免丢失诊断日志
+                return true;
+            }
+        }
+
+        private static string ResolveLogPath()
+        {
+            try
+            {
+                string path = Mod.Logger?.logPath;
+                if (!string.IsNullOrEmpty(path))
+                    return path;
+            }
+            catch
+            {
+                // 回退至 LogManager 默认日志目录
+            }
+
+            try
+            {
+                string dir = LogManager.kDefaultLogPath;
+                if (!string.IsNullOrEmpty(dir))
+                    return Path.Combine(dir, $"{Mod.ModName}.log");
+            }
+            catch
+            {
+                // 极端初始化或退出阶段无法读取默认路径
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// <c>Player.log</c> 输出出口（用于直写失败降级，以及 <c>Warn</c>/<c>Error</c> 常态镜像）：
+        /// 走 <c>UnityEngine.Debug.Log</c>（不经过 <c>Internal_WriteStream</c>）。
+        /// 降级时连同调用方堆栈一起写出；常态镜像只带异常，堆栈已写在 <c>MapExtPDX.log</c>。
+        /// 切勿改用 <c>LogType.Error</c>：无 <c>ILog</c> 参数时会以 <c>log = null</c> 触发
+        /// <c>ErrorDialogManager.OnWarnOrHigher</c>，从而弹出 UI 红窗。
+        /// </summary>
+        private static void TryWriteToPlayerLog(Level level, string text, Exception exception, string callerStack)
+        {
+            try
+            {
+                string line = $"[{Mod.ModName}] [{level.name}]  {text}";
+                if (exception != null)
+                    line += $"\n{exception}";
+                else if (callerStack != null)
+                    line += $"\n{callerStack.TrimEnd()}";
+                UnityEngine.Debug.Log(line);
+            }
+            catch
+            {
+                // 静默丢弃，确保日志故障不扩散至调用方
             }
         }
 
@@ -64,69 +245,42 @@ namespace MapExtPDX.MapExt.Core
 
         /// <summary>普通信息</summary>
         public static void Info(string tag, string msg)
-        {
-            var text = Fmt(tag, IconInfo, msg);
-            SafeLog(() => Mod.Logger.Info(text), text);
-        }
+            => Write(Level.Info, tag, IconInfo, msg);
 
         /// <summary>成功/完成</summary>
         public static void Ok(string tag, string msg)
-        {
-            var text = Fmt(tag, IconOk, msg);
-            SafeLog(() => Mod.Logger.Info(text), text);
-        }
+            => Write(Level.Info, tag, IconOk, msg);
 
         /// <summary>补丁操作</summary>
         public static void Patch(string tag, string msg)
-        {
-            var text = Fmt(tag, IconPatch, msg);
-            SafeLog(() => Mod.Logger.Info(text), text);
-        }
+            => Write(Level.Info, tag, IconPatch, msg);
 
         /// <summary>扫描/搜索操作</summary>
         public static void Scan(string tag, string msg)
-        {
-            var text = Fmt(tag, IconScan, msg);
-            SafeLog(() => Mod.Logger.Info(text), text);
-        }
+            => Write(Level.Info, tag, IconScan, msg);
 
         /// <summary>替换操作</summary>
         public static void Swap(string tag, string msg)
-        {
-            var text = Fmt(tag, IconSwap, msg);
-            SafeLog(() => Mod.Logger.Info(text), text);
-        }
+            => Write(Level.Info, tag, IconSwap, msg);
 
         /// <summary>警告</summary>
         public static void Warn(string tag, string msg)
-        {
-            var text = Fmt(tag, IconWarn, msg);
-            SafeLog(() => Mod.Logger.Warn(text), text);
-        }
+            => Write(Level.Warn, tag, IconWarn, msg);
 
         /// <summary>错误</summary>
         public static void Error(string tag, string msg)
-        {
-            var text = Fmt(tag, IconError, msg);
-            SafeLog(() => Mod.Logger.Error(text), text);
-        }
+            => Write(Level.Error, tag, IconError, msg);
 
         /// <summary>错误（含异常）</summary>
         public static void Error(string tag, Exception e, string msg)
-        {
-            var text = Fmt(tag, IconError, msg);
-            SafeLog(() => Mod.Logger.Error(e, text), text);
-        }
+            => Write(Level.Error, tag, IconError, msg, e);
 
         /// <summary>
         /// 调试明细（仅 Debug 构建编译）。以 Info 级写出：Colossal 日志默认级别为 Info，Debug 级不会写盘。
         /// </summary>
         [System.Diagnostics.Conditional("DEBUG")]
         public static void Debug(string tag, string msg)
-        {
-            var text = Fmt(tag, IconDebug, msg);
-            SafeLog(() => Mod.Logger.Info(text), text);
-        }
+            => Write(Level.Info, tag, IconDebug, msg);
 
         #endregion
 
@@ -138,6 +292,9 @@ namespace MapExtPDX.MapExt.Core
         /// </summary>
         public static void Report(string tag, string title, Action<ReportBuilder> build)
         {
+            if (!IsLevelEnabled(Level.Info))
+                return;
+
             var rb = new ReportBuilder();
             build(rb);
 
@@ -148,8 +305,7 @@ namespace MapExtPDX.MapExt.Core
                 sb.AppendLine($"│ {line}");
             sb.Append($"└─── {rb.Lines.Count} entries ───");
 
-            var text = Fmt(tag, IconOk, sb.ToString());
-            SafeLog(() => Mod.Logger.Info(text), text);
+            Write(Level.Info, tag, IconOk, sb.ToString());
         }
 
         /// <summary>

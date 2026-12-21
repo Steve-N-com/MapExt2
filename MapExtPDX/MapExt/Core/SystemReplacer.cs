@@ -79,6 +79,12 @@ namespace MapExtPDX.MapExt.Core
             updateSystem.UpdateAt<EcoShared.P2_EditorCollisionOverrideSystem>(SystemUpdatePhase.ToolUpdate);
             // P3 购车停车救援系统（修复原版 InitializeSystem.FindParkingSpace 失败后无兜底的Bug）
             updateSystem.UpdateAt<EcoShared.P3_VehiclePurchaseRescueSystem>(SystemUpdatePhase.GameSimulation);
+            // 扩展模式网络工具单点指引光标精度修正（须在 ToolReadyBarrier 回放后、GuideLinesSystem 绘制前执行）
+            if (config.CoreValue > 1)
+            {
+                updateSystem.UpdateBefore<MapExtPDX.MapExt.Tools.NetCourseZeroLengthFixSystem, Game.Rendering.GuideLinesSystem>(SystemUpdatePhase.Rendering);
+                ModLog.Patch(Tag, $"{nameof(MapExtPDX.MapExt.Tools.NetCourseZeroLengthFixSystem)} 已注册到 Rendering（GuideLinesSystem 之前）");
+            }
 
             // === UI 和监控系统（无条件注册，不受 isEnableEconomyFix 约束） ===
             updateSystem.UpdateAt<MapExtPDX.UI.MapExtUISystem>(SystemUpdatePhase.UIUpdate);
@@ -154,8 +160,10 @@ namespace MapExtPDX.MapExt.Core
             if (c.ResourceBuyer)
             {
                 const string resourceBuyer = AppliedConfig.GroupResourceBuyer;
-                // 寻路优化系统
-                r.Replace<EcoShared.TripNeededSystemMod>(resourceBuyer, typeof(Game.Simulation.TripNeededSystem)).At(sim);
+                // 寻路优化系统：锚定到原版 TripNeededSystem 槽位（UpdateBefore 紧跟 CitizenTravelPurposeSystem 之后、
+                // 继承原版 offset=5 且早于 HouseholdPetSpawnSystem 的 offset=8），避免 UpdateAt 落到后方同帧触发宠物 CurrentBuilding ECB 竞态
+                r.Replace<EcoShared.TripNeededSystemMod>(resourceBuyer, typeof(Game.Simulation.TripNeededSystem))
+                    .Before<Game.Simulation.TripNeededSystem>(sim);
                 // 补丁拦截 Game.Tools 等外部系统对 SetupPathfindMethods 的调用，只作用于该方法、与系统注册先后无关
                 r.Replace<EcoShared.ServiceCoverageSystemMod>(resourceBuyer, typeof(Game.Simulation.ServiceCoverageSystem))
                     .At(sim).WithPatches(typeof(EcoShared.ServiceCoverageSystem_SetupPathfindMethods_Patch));

@@ -27,7 +27,8 @@ namespace MapExtPDX
                 // ============================================================
                 // Mod 标题
                 // ============================================================
-                { m_Setting.GetSettingsLocaleID(), "#大地圖" },
+                // 前导半角空格 (U+0020) 用于在游戏无 ICU 的 V8 localeCompare 下置顶（Cohtml nowrap 自动折叠不占宽）
+                { m_Setting.GetSettingsLocaleID(), " 🄼 大地圖" },
 
                 // ============================================================
                 // Tab 1: 地图尺寸
@@ -691,7 +692,7 @@ namespace MapExtPDX
                 { m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.EditorCollisionSkip)), "跳過碰撞偵測（編輯器）" },
                 {
                     m_Setting.GetOptionDescLocaleID(nameof(ModSettings.EditorCollisionSkip)),
-                    "允許在地圖編輯器放置物件時跳過碰撞驗證檢查。'僅跳過樹木'可極大提升種植大量樹木時的性能，'跳過所有物件'則對所有物件生效。"
+                    "允許在地圖編輯器放置物件時跳過碰撞驗證檢查。「僅跳過樹木」只對單棵放置的樹木生效（樹木筆刷仍按原版自動避讓），「跳過所有物件」則對所有物件生效。"
                 },
                 { m_Setting.GetOptionLabelLocaleID(nameof(ModSettings.TerrainBrushRoadBlock)), "地形筆刷道路阻擋（測試）" },
                 {
